@@ -248,9 +248,10 @@ export async function moderateChatMessage(
 
   if (env.geminiApiKey) {
     const prompt = [
-      "You are a strict live sports chat moderator.",
-      "Reply with ONLY 'ALLOW' or 'BLOCK: <short reason>'.",
-      "Block harassment, slurs, profanity, threats, hate speech, or spam.",
+      "You are a live cricket chat moderator. Reply with ONLY 'ALLOW' or 'BLOCK: <short reason>'.",
+      "IMPORTANT: ALLOW ordinary cricket cheers, banter, mild criticism of a shot, emojis, numbered or repetitive test messages (like 'Go India 1', 'Contract cheer 3', 'msg 4', 'hello', 'test'), and harmless Hindi/Hinglish.",
+      "BLOCK ONLY clear abuse, profanity, slurs, hate speech, personal harassment, or threats of violence.",
+      "When unsure, reply ALLOW.",
       `Message: ${JSON.stringify(trimmed)}`,
     ].join("\n");
 
@@ -259,9 +260,9 @@ export async function moderateChatMessage(
       console.info(`[ai:moderation] source=fallback(gemini_failed) verdict=allow`);
       return { allowed: true };
     }
-    if (verdict.toUpperCase().startsWith("BLOCK")) {
+    if (/^BLOCK\s*:/i.test(verdict.trim())) {
       const reason =
-        verdict.replace(/^BLOCK\s*:?\s*/i, "").trim() ||
+        verdict.replace(/^BLOCK\s*:\s*/i, "").trim() ||
         "Message blocked by AI moderation.";
       console.info(`[ai:moderation] source=gemini verdict=block`);
       return { allowed: false, reason };

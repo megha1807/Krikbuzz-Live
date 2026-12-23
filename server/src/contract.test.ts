@@ -207,18 +207,42 @@ describe("Krikbuzz Live contract tests", () => {
     });
     assert.equal(hinglishAbuse.status, 422);
 
-    // Rate limit counts all attempts (including blocked ones) to protect moderation API
+    // Rate limit counts all attempts synchronously BEFORE moderation
     const statuses: number[] = [];
     for (let i = 0; i < 4; i++) {
       const r = await jsonReq("/api/matches/demo/chat", {
         method: "POST",
         headers: { Authorization: `Bearer ${fanToken}` },
-        body: JSON.stringify({ text: `Go India! #${i}` }),
+        body: JSON.stringify({ text: `Contract cheer ${i}` }),
       });
       statuses.push(r.status);
     }
     assert.deepEqual(statuses.slice(0, 3), [201, 201, 201]);
     assert.equal(statuses[3], 429);
+  });
+
+  it("chat burst rate limit blocks 6th simultaneous harmless message before moderation", async () => {
+    const burstFan = await jsonReq("/api/auth/signup", {
+      method: "POST",
+      body: JSON.stringify({
+        email: "burstfan@example.com",
+        password: "password123",
+        name: "BurstFan",
+      }),
+    });
+    assert.equal(burstFan.status, 201);
+
+    const results = await Promise.all(
+      Array.from({ length: 6 }, (_, i) =>
+        jsonReq("/api/matches/demo/chat", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${burstFan.body.token}` },
+          body: JSON.stringify({ text: `Contract cheer ${i}` }),
+        })
+      )
+    );
+    const statuses = results.map((r) => r.status).sort((a, b) => a - b);
+    assert.deepEqual(statuses, [201, 201, 201, 201, 201, 429]);
   });
 
   it("ask the match answers grounded stats and refuses out-of-scope questions", async () => {
