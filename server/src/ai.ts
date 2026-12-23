@@ -8,7 +8,11 @@ import { env } from "./env.js";
 
 // ---- Optional Gemini REST helper (zero extra dependency) ----
 
-async function callGemini(prompt: string, timeoutMs = 4000): Promise<string | null> {
+async function callGemini(
+  purpose: string,
+  prompt: string,
+  timeoutMs = 4000
+): Promise<string | null> {
   if (!env.geminiApiKey) return null;
 
   const controller = new AbortController();
@@ -32,13 +36,31 @@ async function callGemini(prompt: string, timeoutMs = 4000): Promise<string | nu
       }),
     });
 
-    if (!res.ok) return null;
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      const safeSnippet = errText
+        .replace(env.geminiApiKey, "[REDACTED]")
+        .replace(/\s+/g, " ")
+        .slice(0, 200);
+      console.warn(
+        `[ai:${purpose}] gemini HTTP ${res.status} (${env.geminiModel}): ${safeSnippet || res.statusText}`
+      );
+      return null;
+    }
+
     const data = (await res.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
     };
     const text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-    return text || null;
-  } catch {
+    if (!text) {
+      console.warn(`[ai:${purpose}] gemini returned empty candidate text`);
+      return null;
+    }
+    return text;
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const safeMsg = rawMsg.replace(env.geminiApiKey, "[REDACTED]");
+    console.warn(`[ai:${purpose}] gemini request failed: ${safeMsg}`);
     return null;
   } finally {
     clearTimeout(timer);
@@ -82,6 +104,7 @@ export async function generateBallCommentary(
 ): Promise<{ commentary: string; source: "llm" | "template" }> {
   const fallback = templateCommentary(ball);
   if (!env.geminiApiKey) {
+    console.info(`[ai:commentary] seq=${ball.seq} source=fallback(template:no_key)`);
     return { commentary: fallback, source: "template" };
   }
 
@@ -104,11 +127,13 @@ export async function generateBallCommentary(
     factLine,
   ].join("\n");
 
-  const llmText = await callGemini(prompt, 3500);
+  const llmText = await callGemini("commentary", prompt, 3500);
   if (!llmText) {
+    console.info(`[ai:commentary] seq=${ball.seq} source=fallback(template:gemini_failed)`);
     return { commentary: fallback, source: "template" };
   }
   const singleLine = llmText.replace(/\s+/g, " ").trim().slice(0, 220);
+  console.info(`[ai:commentary] seq=${ball.seq} source=gemini`);
   return { commentary: singleLine, source: "llm" };
 }
 
@@ -131,6 +156,7 @@ export async function moderateChatMessage(
 
   for (const pattern of ABUSIVE_PATTERNS) {
     if (pattern.test(trimmed)) {
+      console.info(`[ai:moderation] source=fallback(pattern) verdict=block`);
       return {
         allowed: false,
         reason: "Message blocked by moderation: abusive or hateful language is not allowed.",
@@ -146,15 +172,23 @@ export async function moderateChatMessage(
       `Message: ${JSON.stringify(trimmed)}`,
     ].join("\n");
 
-    const verdict = await callGemini(prompt, 2500);
-    if (verdict && verdict.toUpperCase().startsWith("BLOCK")) {
+    const verdict = await callGemini("moderation", prompt, 2500);
+    if (!verdict) {
+      console.info(`[ai:moderation] source=fallback(gemini_failed) verdict=allow`);
+      return { allowed: true };
+    }
+    if (verdict.toUpperCase().startsWith("BLOCK")) {
       const reason =
         verdict.replace(/^BLOCK\s*:?\s*/i, "").trim() ||
         "Message blocked by AI moderation.";
+      console.info(`[ai:moderation] source=gemini verdict=block`);
       return { allowed: false, reason };
     }
+    console.info(`[ai:moderation] source=gemini verdict=allow`);
+    return { allowed: true };
   }
 
+  console.info(`[ai:moderation] source=fallback(no_key) verdict=allow`);
   return { allowed: true };
 }
 
@@ -355,8 +389,9 @@ export async function askTheMatch(
       `Facts: ${JSON.stringify(facts)}`,
     ].join("\n");
 
-    const llmAnswer = await callGemini(prompt, 3500);
+    const llmAnswer = await callGemini("ask", prompt, 3500);
     if (llmAnswer && numbersAreGrounded(llmAnswer, facts)) {
+      console.info(`[ai:ask] intent=${intent} source=gemini`);
       return {
         answer: llmAnswer,
         grounded: true,
@@ -364,6 +399,10 @@ export async function askTheMatch(
         facts,
       };
     }
+    const reason = llmAnswer ? "numeric_guard_rejected" : "gemini_failed";
+    console.info(`[ai:ask] intent=${intent} source=fallback(${reason})`);
+  } else {
+    console.info(`[ai:ask] intent=${intent} source=fallback(no_key)`);
   }
 
   return {
@@ -419,7 +458,7 @@ export async function generateInningsSummary(
       JSON.stringify(facts),
     ].join("\n");
 
-    const text = await callGemini(prompt, 4000);
+    const text = await callGemini("summary", prompt, 4000);
     if (text) {
       const lines = text
         .split("\n")
@@ -429,8 +468,15 @@ export async function generateInningsSummary(
       if (lines.length === 3 && lines.every((l) => numbersAreGrounded(l, facts))) {
         highlights = lines;
         generatedBy = "llm";
+        console.info(`[ai:summary] game=${gameNo} inn=${innings} source=gemini`);
+      } else {
+        console.info(`[ai:summary] game=${gameNo} inn=${innings} source=fallback(guard_rejected)`);
       }
+    } else {
+      console.info(`[ai:summary] game=${gameNo} inn=${innings} source=fallback(gemini_failed)`);
     }
+  } else {
+    console.info(`[ai:summary] game=${gameNo} inn=${innings} source=fallback(no_key)`);
   }
 
   return {
