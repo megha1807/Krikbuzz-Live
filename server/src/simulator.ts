@@ -6,7 +6,10 @@ import {
 } from "@krikbuzz/shared";
 import type { AppDatabase } from "./db.js";
 import type { MatchWsHub } from "./wsHub.js";
-import { generateBallCommentary, generateInningsSummary } from "./ai.js";
+import {
+  generateBatchedCommentary,
+  generateInningsSummary,
+} from "./ai.js";
 
 const ROSTERS: Record<string, { batters: string[]; bowlers: string[] }> = {
   India: {
@@ -142,6 +145,11 @@ function rollOutcome(): DeliveryOutcome {
 
 export class BallSimulator {
   private readonly timers = new Map<string, NodeJS.Timeout>();
+  private readonly commentaryQueues = new Map<
+    string,
+    Array<{ ball: BallEvent; scorecard: ReturnType<typeof computeScorecard> }>
+  >();
+  private readonly commentaryBatchSize = 5;
 
   constructor(
     private readonly db: AppDatabase,
@@ -335,23 +343,31 @@ export class BallSimulator {
       }
     }
 
-    // 4. Generate one-line AI commentary in the background & emit separately
-    // Only invoke Gemini when at least one viewer is connected to conserve free-tier quota
-    const hasViewers = this.wsHub.getClientCount(matchId) > 0;
-    void generateBallCommentary(ball, updatedScorecard, { hasViewers })
-      .then(({ commentary, source }) => {
-        this.db.updateBallCommentary(matchId, ball.seq, commentary);
-        this.wsHub.broadcast(matchId, {
-          type: "commentary",
-          matchId,
-          seq: ball.seq,
-          commentary,
-          source,
+    // 4. Queue one-line commentary in batches of 5 balls (never blocks live feed!)
+    const queue = this.commentaryQueues.get(matchId) ?? [];
+    queue.push({ ball, scorecard: updatedScorecard });
+    this.commentaryQueues.set(matchId, queue);
+
+    if (queue.length >= this.commentaryBatchSize || inningsJustEnded) {
+      const batch = queue.splice(0, queue.length);
+      const hasViewers = this.wsHub.getClientCount(matchId) > 0;
+      void generateBatchedCommentary(batch, { hasViewers })
+        .then((lines) => {
+          for (const item of lines) {
+            this.db.updateBallCommentary(matchId, item.seq, item.commentary);
+            this.wsHub.broadcast(matchId, {
+              type: "commentary",
+              matchId,
+              seq: item.seq,
+              commentary: item.commentary,
+              source: item.source,
+            });
+          }
+        })
+        .catch((err) => {
+          console.error("[ai] batched commentary error:", err);
         });
-      })
-      .catch((err) => {
-        console.error("[ai] commentary error:", err);
-      });
+    }
 
     // 5. G2: Generate AI innings summary with 3 highlights when innings ends
     if (inningsJustEnded) {

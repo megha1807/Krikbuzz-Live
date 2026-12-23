@@ -8,10 +8,19 @@ import { env } from "./env.js";
 
 // ---- Optional Gemini REST helper (zero extra dependency) ----
 
-let geminiBackoffUntil = 0;
+type GeminiLane = "commentary" | "interactive";
 
-function isInGeminiBackoff(): boolean {
-  return Date.now() < geminiBackoffUntil;
+const laneBackoffUntil: Record<GeminiLane, number> = {
+  commentary: 0,
+  interactive: 0,
+};
+
+function isInGeminiBackoff(lane: GeminiLane): boolean {
+  return Date.now() < laneBackoffUntil[lane];
+}
+
+function laneForPurpose(purpose: string): GeminiLane {
+  return purpose === "commentary" ? "commentary" : "interactive";
 }
 
 async function callGemini(
@@ -20,8 +29,9 @@ async function callGemini(
   timeoutMs = 6000
 ): Promise<string | null> {
   if (!env.geminiApiKey) return null;
-  if (isInGeminiBackoff()) {
-    console.info(`[ai:${purpose}] skipped (gemini 429 backoff active)`);
+  const lane = laneForPurpose(purpose);
+  if (isInGeminiBackoff(lane)) {
+    console.info(`[ai:${purpose}] skipped (${lane} 429 backoff active)`);
     return null;
   }
 
@@ -41,15 +51,15 @@ async function callGemini(
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: {
           temperature: 0.3,
-          maxOutputTokens: 160,
+          maxOutputTokens: purpose === "commentary" ? 420 : 160,
         },
       }),
     });
 
     if (!res.ok) {
       if (res.status === 429) {
-        geminiBackoffUntil = Date.now() + 60_000;
-        console.warn(`[ai:${purpose}] gemini HTTP 429 — backing off for 60s`);
+        laneBackoffUntil[lane] = Date.now() + 60_000;
+        console.warn(`[ai:${purpose}] gemini HTTP 429 — backing off ${lane} lane for 60s`);
       }
       const errText = await res.text().catch(() => "");
       const safeSnippet = errText
@@ -112,22 +122,32 @@ function templateCommentary(ball: BallEvent): string {
   return `${overLabel} ${ball.batter} works ${ball.bowler} for ${ball.runsBat} run${ball.runsBat === 1 ? "" : "s"} to keep the board moving.`;
 }
 
-export async function generateBallCommentary(
-  ball: BallEvent,
-  scorecard: Scorecard,
+export async function generateBatchedCommentary(
+  items: Array<{ ball: BallEvent; scorecard: Scorecard }>,
   options: { hasViewers?: boolean } = {}
-): Promise<{ commentary: string; source: "llm" | "template" }> {
-  const fallback = templateCommentary(ball);
+): Promise<Array<{ seq: number; commentary: string; source: "llm" | "template" }>> {
+  const fallbacks = items.map(({ ball }) => ({
+    seq: ball.seq,
+    commentary: templateCommentary(ball),
+    source: "template" as const,
+  }));
+
+  if (items.length === 0) return [];
   if (!env.geminiApiKey) {
-    console.info(`[ai:commentary] seq=${ball.seq} source=fallback(template:no_key)`);
-    return { commentary: fallback, source: "template" };
+    console.info(
+      `[ai:commentary] batch=${items.map((i) => i.ball.seq).join(",")} source=fallback(template:no_key)`
+    );
+    return fallbacks;
   }
   if (options.hasViewers === false) {
-    console.info(`[ai:commentary] seq=${ball.seq} source=fallback(template:no_viewers)`);
-    return { commentary: fallback, source: "template" };
+    console.info(
+      `[ai:commentary] batch=${items.map((i) => i.ball.seq).join(",")} source=fallback(template:no_viewers)`
+    );
+    return fallbacks;
   }
 
-  const factLine = JSON.stringify({
+  const payload = items.map(({ ball, scorecard }) => ({
+    seq: ball.seq,
     over: `${ball.over}.${ball.ball}`,
     batter: ball.batter,
     bowler: ball.bowler,
@@ -138,22 +158,64 @@ export async function generateBallCommentary(
     wicketType: ball.wicketType ?? "none",
     dismissedBatter: ball.dismissedBatter ?? null,
     score: `${scorecard.runs}/${scorecard.wickets}`,
-  });
+  }));
 
   const prompt = [
-    "Write exactly ONE punchy line of cricket commentary (max 22 words).",
-    "Use ONLY the facts in this JSON. Do NOT invent any extra numbers, speeds, or distances.",
-    factLine,
+    "Write exactly ONE punchy line of cricket commentary (max 20 words) for each ball in the JSON array below.",
+    "Use ONLY the facts provided for each ball. Do NOT invent extra numbers, speeds, or distances.",
+    "Return ONLY valid JSON mapping each seq number (as string key) to its one-line commentary string.",
+    JSON.stringify(payload),
   ].join("\n");
 
-  const llmText = await callGemini("commentary", prompt, 6000);
+  const llmText = await callGemini("commentary", prompt, 7000);
   if (!llmText) {
-    console.info(`[ai:commentary] seq=${ball.seq} source=fallback(template:gemini_failed)`);
-    return { commentary: fallback, source: "template" };
+    console.info(
+      `[ai:commentary] batch=${items.map((i) => i.ball.seq).join(",")} source=fallback(template:gemini_failed)`
+    );
+    return fallbacks;
   }
-  const singleLine = llmText.replace(/\s+/g, " ").trim().slice(0, 220);
-  console.info(`[ai:commentary] seq=${ball.seq} source=gemini`);
-  return { commentary: singleLine, source: "llm" };
+
+  try {
+    const cleaned = llmText
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/i, "")
+      .trim();
+    const parsed = JSON.parse(cleaned) as Record<string, unknown>;
+    const results: Array<{ seq: number; commentary: string; source: "llm" | "template" }> = [];
+    let llmHits = 0;
+
+    for (let i = 0; i < items.length; i++) {
+      const seq = items[i].ball.seq;
+      const line = parsed[String(seq)];
+      if (typeof line === "string" && line.trim().length > 0) {
+        llmHits += 1;
+        results.push({
+          seq,
+          commentary: line.replace(/\s+/g, " ").trim().slice(0, 220),
+          source: "llm",
+        });
+      } else {
+        results.push(fallbacks[i]);
+      }
+    }
+
+    console.info(
+      `[ai:commentary] batch=${items.map((i) => i.ball.seq).join(",")} source=gemini(${llmHits}/${items.length})`
+    );
+    return results;
+  } catch {
+    console.warn(`[ai:commentary] batch JSON parse failed, falling back to templates`);
+    return fallbacks;
+  }
+}
+
+export async function generateBallCommentary(
+  ball: BallEvent,
+  scorecard: Scorecard,
+  options: { hasViewers?: boolean } = {}
+): Promise<{ commentary: string; source: "llm" | "template" }> {
+  const [res] = await generateBatchedCommentary([{ ball, scorecard }], options);
+  return { commentary: res.commentary, source: res.source };
 }
 
 // ---- M5: Chat moderation (blocks abuse with HTTP 422) ----
