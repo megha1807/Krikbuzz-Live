@@ -4,18 +4,15 @@ export default {
   theme: {
     extend: {
       colors: {
-        pitch: {
-          950: "#071310",
-          900: "#0c1f1a",
-          800: "#122c25",
-          700: "#193c32",
+        cricket: {
+          950: "#06251b",
+          900: "#0b3d2e",
+          800: "#11513e",
+          700: "#176951",
+          100: "#d6ece3",
+          50: "#eef6f2",
         },
-        signal: {
-          green: "#22c55e",
-          amber: "#f59e0b",
-          red: "#ef4444",
-          sky: "#38bdf8",
-        },
+        canvas: "#f3f6f4",
       },
     },
   },

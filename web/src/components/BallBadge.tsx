@@ -12,29 +12,41 @@ export function ballShortLabel(ball: BallEvent): string {
 export function BallBadge({
   ball,
   size = "sm",
+  onDark = false,
 }: {
   ball: BallEvent;
   size?: "sm" | "md";
+  onDark?: boolean;
 }) {
   const label = ballShortLabel(ball);
-  let style = "bg-pitch-700 text-slate-200 border-emerald-900/60";
+  let style = onDark
+    ? "bg-white/15 text-white border-white/25"
+    : "bg-slate-100 text-slate-800 border-slate-300";
 
   if (ball.wicket) {
-    style = "bg-red-600 text-white border-red-400";
+    style = "bg-red-600 text-white border-red-700 font-bold shadow-sm";
   } else if (ball.runsBat === 6) {
-    style = "bg-emerald-500 text-pitch-950 border-emerald-300 font-bold";
+    style = "bg-emerald-600 text-white border-emerald-700 font-bold shadow-sm";
   } else if (ball.runsBat === 4) {
-    style = "bg-sky-500 text-slate-950 border-sky-300 font-bold";
+    style = "bg-sky-600 text-white border-sky-700 font-bold shadow-sm";
   } else if (ball.extraType === "wide" || ball.extraType === "noball") {
-    style = "bg-amber-500/20 text-amber-300 border-amber-400/50";
+    style = onDark
+      ? "bg-amber-400 text-slate-950 border-amber-300 font-bold"
+      : "bg-amber-100 text-amber-900 border-amber-400 font-semibold";
   } else if (ball.runsBat === 0) {
-    style = "bg-slate-800 text-slate-400 border-slate-700";
+    style = onDark
+      ? "bg-cricket-950/60 text-emerald-100/80 border-white/15"
+      : "bg-slate-200/80 text-slate-600 border-slate-300";
+  } else {
+    style = onDark
+      ? "bg-white text-cricket-900 border-white font-bold"
+      : "bg-white text-cricket-900 border-cricket-700/30 font-bold";
   }
 
   const dim =
     size === "md"
-      ? "min-w-9 h-9 px-2 text-xs font-semibold"
-      : "min-w-7 h-7 px-1.5 text-[11px] font-semibold";
+      ? "min-w-8 h-8 px-2 text-xs"
+      : "min-w-7 h-7 px-1.5 text-[11px]";
 
   return (
     <span

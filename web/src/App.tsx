@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   Award,
@@ -39,6 +39,18 @@ interface QaEntry {
   question: string;
   answer: string;
   intent: string;
+}
+
+interface OverGroup {
+  key: string;
+  gameNo: number;
+  innings: 1 | 2;
+  over: number;
+  battingTeam: string;
+  bowler: string;
+  totalRuns: number;
+  wickets: number;
+  balls: BallEvent[];
 }
 
 const TOKEN_KEY = "krikbuzz_token";
@@ -227,7 +239,6 @@ export default function App() {
             if (prev.some((b) => b.seq === msg.seq)) return prev;
             return [msg.ball, ...prev].slice(0, 60);
           });
-          // Update open prediction target whenever a new over begins
           setOpenTarget((prev) => {
             const nextOver = msg.ball.over + 1;
             if (match && nextOver >= match.oversPerInnings) {
@@ -246,7 +257,9 @@ export default function App() {
           );
         } else if (msg.type === "replay_complete") {
           if (msg.replayedCount > 0) {
-            setReplayNotice(`Caught up: replayed ${msg.replayedCount} missed ball${msg.replayedCount === 1 ? "" : "s"}`);
+            setReplayNotice(
+              `Caught up: replayed ${msg.replayedCount} missed ball${msg.replayedCount === 1 ? "" : "s"}`
+            );
             window.setTimeout(() => setReplayNotice(null), 4000);
           }
         } else if (msg.type === "chat") {
@@ -373,7 +386,12 @@ export default function App() {
     try {
       const res = await api.askMatch(matchId, q);
       setQaHistory((prev) => [
-        { id: crypto.randomUUID(), question: q, answer: res.answer, intent: res.intent },
+        {
+          id: crypto.randomUUID(),
+          question: q,
+          answer: res.answer,
+          intent: res.intent,
+        },
         ...prev,
       ]);
       if (!questionText) setAskInput("");
@@ -396,12 +414,13 @@ export default function App() {
     if (!voiceSupported || listening) return;
     setVoiceError(null);
 
-    const SpeechRecognitionCtor = (
-      window as unknown as {
-        SpeechRecognition?: new () => any;
-        webkitSpeechRecognition?: new () => any;
-      }
-    ).SpeechRecognition ??
+    const SpeechRecognitionCtor =
+      (
+        window as unknown as {
+          SpeechRecognition?: new () => any;
+          webkitSpeechRecognition?: new () => any;
+        }
+      ).SpeechRecognition ??
       (
         window as unknown as {
           webkitSpeechRecognition?: new () => any;
@@ -419,10 +438,14 @@ export default function App() {
     recognition.onend = () => setListening(false);
     recognition.onerror = () => {
       setListening(false);
-      setVoiceError("Could not capture voice. Please try again or type your question.");
+      setVoiceError(
+        "Could not capture voice. Please try again or type your question."
+      );
     };
     recognition.onresult = (event: any) => {
-      const transcript = String(event.results?.[0]?.[0]?.transcript ?? "").trim();
+      const transcript = String(
+        event.results?.[0]?.[0]?.transcript ?? ""
+      ).trim();
       if (transcript) {
         setAskInput(transcript);
         void handleAsk(transcript);
@@ -433,7 +456,9 @@ export default function App() {
       recognition.start();
     } catch {
       setListening(false);
-      setVoiceError("Voice recognition could not start. Please type your question.");
+      setVoiceError(
+        "Voice recognition could not start. Please type your question."
+      );
     }
   }
 
@@ -449,6 +474,33 @@ export default function App() {
     }
   }
 
+  // Group commentary balls by (gameNo, innings, over), newest over first
+  const overGroups = useMemo<OverGroup[]>(() => {
+    const map = new Map<string, OverGroup>();
+    for (const ball of balls) {
+      const key = `${ball.gameNo}-${ball.innings}-${ball.over}`;
+      let group = map.get(key);
+      if (!group) {
+        group = {
+          key,
+          gameNo: ball.gameNo,
+          innings: ball.innings,
+          over: ball.over,
+          battingTeam: ball.battingTeam,
+          bowler: ball.bowler,
+          totalRuns: 0,
+          wickets: 0,
+          balls: [],
+        };
+        map.set(key, group);
+      }
+      group.totalRuns += ball.totalRuns;
+      if (ball.wicket) group.wickets += 1;
+      group.balls.push(ball);
+    }
+    return Array.from(map.values());
+  }, [balls]);
+
   const latestInningsBalls = scorecard?.currentOverBalls ?? [];
   const activeSummary =
     scorecard &&
@@ -458,39 +510,46 @@ export default function App() {
         s.innings === (scorecard.innings2 ? 1 : scorecard.currentInnings)
     );
 
+  const navItems = [
+    { id: "feed", label: "Balls", icon: Activity },
+    { id: "predict", label: "Predict", icon: Trophy },
+    { id: "chat", label: "Chat", icon: MessageSquare },
+    { id: "ask", label: "Ask AI", icon: Sparkles },
+  ] as const;
+
   return (
-    <div className="min-h-screen bg-pitch-950 text-slate-100">
-      {/* Top Navbar */}
-      <header className="sticky top-0 z-30 border-b border-emerald-900/60 bg-pitch-950/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500 text-pitch-950">
+    <div className="min-h-screen bg-canvas text-slate-900">
+      {/* Deep green sticky header + score strip */}
+      <header className="sticky top-0 z-30 bg-cricket-900 text-white shadow-lg">
+        {/* Top brand bar */}
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 py-2.5 border-b border-white/10">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-400 text-cricket-950 shadow-sm">
               <Zap className="h-5 w-5 fill-current" />
             </div>
-            <div>
-              <h1 className="text-base font-extrabold tracking-tight text-white leading-none">
+            <div className="min-w-0">
+              <h1 className="truncate text-sm font-extrabold tracking-tight text-white leading-tight sm:text-base">
                 Krikbuzz Live
               </h1>
-              <p className="text-[11px] text-emerald-400/90">
+              <p className="hidden text-[11px] text-emerald-200/90 sm:block">
                 Real-time AI Match Centre
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            {/* Connection status pill */}
+          <div className="flex items-center gap-2 shrink-0">
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold tracking-wide ${
                 wsStatus === "live"
-                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
-                  : "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                  ? "border-emerald-400/50 bg-emerald-400/15 text-emerald-200"
+                  : "border-amber-300/60 bg-amber-400/20 text-amber-100"
               }`}
               aria-live="polite"
             >
               {wsStatus === "live" ? (
                 <>
                   <span className="relative flex h-2 w-2 live-dot">
-                    <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-300" />
                   </span>
                   <Wifi className="h-3 w-3 hidden sm:inline" />
                   LIVE
@@ -498,7 +557,7 @@ export default function App() {
               ) : (
                 <>
                   <WifiOff className="h-3 w-3" />
-                  Reconnecting…
+                  Syncing
                 </>
               )}
             </span>
@@ -508,7 +567,7 @@ export default function App() {
                 type="button"
                 onClick={handleAdminSimulate}
                 disabled={simLoading}
-                className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+                className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-amber-300/40 bg-amber-400/20 px-2.5 py-1 text-xs font-semibold text-amber-100 hover:bg-amber-400/30 disabled:opacity-50"
               >
                 <Radio className="h-3.5 w-3.5" />
                 {simLoading ? "Bowling…" : "Bowl next"}
@@ -516,12 +575,12 @@ export default function App() {
             )}
 
             {user ? (
-              <div className="flex items-center gap-1.5">
-                <span className="hidden sm:inline-flex items-center gap-1 rounded-lg bg-pitch-800 px-2.5 py-1.5 text-xs font-medium text-slate-200">
+              <div className="flex items-center gap-1">
+                <span className="hidden sm:inline-flex items-center gap-1 rounded-lg bg-cricket-800 px-2.5 py-1 text-xs font-semibold text-emerald-50">
                   {user.role === "admin" ? (
                     <ShieldCheck className="h-3.5 w-3.5 text-amber-300" />
                   ) : (
-                    <User className="h-3.5 w-3.5 text-emerald-400" />
+                    <User className="h-3.5 w-3.5 text-emerald-300" />
                   )}
                   {user.name}
                 </span>
@@ -529,7 +588,7 @@ export default function App() {
                   type="button"
                   onClick={handleLogout}
                   aria-label="Log out"
-                  className="rounded-lg p-1.5 text-slate-400 hover:bg-pitch-800 hover:text-white"
+                  className="rounded-lg p-1.5 text-emerald-100 hover:bg-cricket-800 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
                 >
                   <LogOut className="h-4 w-4" />
                 </button>
@@ -538,43 +597,140 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setAuthOpen(true)}
-                className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-pitch-950 hover:bg-emerald-400"
+                className="rounded-lg bg-white px-3 py-1 text-xs font-bold text-cricket-900 shadow-sm hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
               >
                 Sign in
               </button>
             )}
           </div>
         </div>
+
+        {/* Sticky Score Strip with very large score */}
+        <section
+          aria-label="Live scoreboard"
+          className="mx-auto max-w-5xl px-4 pb-3 pt-2.5"
+        >
+          {matches.length > 1 && (
+            <div className="mb-2 flex gap-1.5 overflow-x-auto pb-0.5">
+              {matches.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  aria-pressed={m.id === matchId}
+                  onClick={() => setMatchId(m.id)}
+                  className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 ${
+                    m.id === matchId
+                      ? "bg-emerald-400 text-cricket-950"
+                      : "bg-white/10 text-emerald-100 hover:bg-white/20"
+                  }`}
+                >
+                  {m.shortA} vs {m.shortB}
+                  {m.id === "demo" ? " · Demo" : ""}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {loading && !scorecard ? (
+            <div className="animate-pulse space-y-2 py-2">
+              <div className="h-3 w-40 rounded bg-white/15" />
+              <div className="h-12 w-52 rounded bg-white/15" />
+            </div>
+          ) : scorecard ? (
+            <>
+              <div className="flex items-end justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-emerald-200/90">
+                    <span className="truncate">{scorecard.battingTeam}</span>
+                    <span className="opacity-60">•</span>
+                    <span className="shrink-0">Inn {scorecard.currentInnings}</span>
+                    <span className="hidden opacity-60 sm:inline">•</span>
+                    <span className="hidden truncate sm:inline">
+                      Game #{scorecard.gameNo}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex items-baseline gap-2.5 tabular-nums">
+                    <span className="text-5xl font-black leading-none tracking-tight text-white sm:text-6xl">
+                      {scorecard.runs}/{scorecard.wickets}
+                    </span>
+                    <span className="text-lg font-bold text-emerald-200 sm:text-xl">
+                      ({scorecard.overs})
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-end gap-3.5 tabular-nums text-right">
+                  <div>
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-200/80">
+                      CRR
+                    </div>
+                    <div className="text-lg font-extrabold text-white sm:text-xl">
+                      {scorecard.runRate.toFixed(2)}
+                    </div>
+                  </div>
+                  {scorecard.target !== undefined && (
+                    <div>
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-200/80">
+                        Target
+                      </div>
+                      <div className="text-lg font-extrabold text-amber-300 sm:text-xl">
+                        {scorecard.target}
+                      </div>
+                    </div>
+                  )}
+                  {scorecard.requiredRunRate !== undefined &&
+                    scorecard.runsRequired !== undefined &&
+                    scorecard.runsRequired > 0 && (
+                      <div>
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-200/80">
+                          RRR
+                        </div>
+                        <div className="text-lg font-extrabold text-sky-200 sm:text-xl">
+                          {scorecard.requiredRunRate.toFixed(2)}
+                        </div>
+                      </div>
+                    )}
+                </div>
+              </div>
+
+              {(scorecard.result || scorecard.runsRequired !== undefined) && (
+                <div className="mt-2 inline-block rounded-lg bg-cricket-950/60 px-2.5 py-1 text-xs font-semibold text-amber-200">
+                  {scorecard.result
+                    ? scorecard.result
+                    : `${scorecard.battingTeam} need ${scorecard.runsRequired} off ${scorecard.ballsRemaining} balls`}
+                </div>
+              )}
+
+              {/* This over coloured balls inside sticky green header */}
+              <div className="mt-2.5 flex items-center gap-1.5 overflow-x-auto pt-1">
+                <span className="mr-1 shrink-0 text-[10px] font-bold uppercase tracking-wider text-emerald-200/90">
+                  This Over
+                </span>
+                {latestInningsBalls.length === 0 ? (
+                  <span className="text-xs text-emerald-100/70">
+                    Waiting for first ball…
+                  </span>
+                ) : (
+                  latestInningsBalls.map((b) => (
+                    <BallBadge key={b.seq} ball={b} size="sm" onDark />
+                  ))
+                )}
+              </div>
+            </>
+          ) : (
+            <p className="py-3 text-sm text-emerald-100">
+              No scorecard available yet.
+            </p>
+          )}
+        </section>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 pb-20 pt-4">
-        {/* Match Selector */}
-        {matches.length > 1 && (
-          <div className="mb-3 flex gap-2 overflow-x-auto pb-1">
-            {matches.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                aria-pressed={m.id === matchId}
-                onClick={() => setMatchId(m.id)}
-                className={`whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
-                  m.id === matchId
-                    ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
-                    : "border-emerald-900 bg-pitch-900 text-slate-400 hover:text-white"
-                }`}
-              >
-                {m.shortA} vs {m.shortB}
-                {m.id === "demo" ? " · Demo" : ""}
-              </button>
-            ))}
-          </div>
-        )}
-
+      <main className="mx-auto max-w-5xl px-4 pb-24 pt-4 md:pb-10">
         {/* Replay catch-up toast */}
         {replayNotice && (
           <div
             role="status"
-            className="mb-3 rounded-xl border border-sky-400/40 bg-sky-500/10 px-3.5 py-2 text-xs font-medium text-sky-200"
+            className="mb-3 rounded-xl border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-900 shadow-sm"
           >
             {replayNotice}
           </div>
@@ -583,170 +739,120 @@ export default function App() {
         {error && (
           <div
             role="alert"
-            className="mb-4 rounded-xl border border-red-500/40 bg-red-500/10 p-4 text-sm text-red-200"
+            className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900 shadow-sm"
           >
-            <p className="font-semibold">Connection error</p>
-            <p className="mt-0.5 text-xs text-red-300/90">{error}</p>
+            <p className="font-bold">Connection error</p>
+            <p className="mt-0.5 text-xs text-red-700">{error}</p>
             <button
               type="button"
               onClick={() => void loadMatchData(matchId)}
-              className="mt-2 rounded-lg bg-red-500/20 px-3 py-1 text-xs font-semibold text-red-100 hover:bg-red-500/30"
+              className="mt-2 rounded-lg bg-red-600 px-3 py-1 text-xs font-semibold text-white hover:bg-red-700"
             >
               Retry
             </button>
           </div>
         )}
 
-        {/* Live Scoreboard Card */}
-        <section
-          aria-label="Live scoreboard"
-          className="rounded-2xl border border-emerald-800/60 bg-gradient-to-br from-pitch-800 to-pitch-900 p-4 shadow-xl sm:p-5"
-        >
-          {loading && !scorecard ? (
-            <div className="animate-pulse space-y-3 py-4">
-              <div className="h-4 w-48 rounded bg-pitch-700" />
-              <div className="h-10 w-56 rounded bg-pitch-700" />
-              <div className="h-4 w-64 rounded bg-pitch-700" />
+        {/* Compact Batters & Bowler rows card */}
+        {scorecard && (
+          <section
+            aria-label="Current batters and bowler"
+            className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+          >
+            <div className="divide-y divide-slate-100">
+              {/* Batters header */}
+              <div className="grid grid-cols-[1fr_repeat(5,auto)] items-center gap-3 bg-cricket-50 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider text-cricket-900/70">
+                <span>Batter</span>
+                <span className="w-7 text-right">R</span>
+                <span className="w-7 text-right">B</span>
+                <span className="hidden w-6 text-right sm:block">4s</span>
+                <span className="hidden w-6 text-right sm:block">6s</span>
+                <span className="w-11 text-right">SR</span>
+              </div>
+
+              {[
+                { player: scorecard.striker, striker: true },
+                { player: scorecard.nonStriker, striker: false },
+              ]
+                .filter((row) => row.player)
+                .map(({ player, striker }) => (
+                  <div
+                    key={player!.name}
+                    className="grid grid-cols-[1fr_repeat(5,auto)] items-center gap-3 px-4 py-2 text-xs tabular-nums"
+                  >
+                    <span
+                      className={`truncate ${
+                        striker
+                          ? "font-bold text-cricket-900"
+                          : "font-medium text-slate-700"
+                      }`}
+                    >
+                      {player!.name}
+                      {striker ? " *" : ""}
+                    </span>
+                    <span className="w-7 text-right font-extrabold text-slate-900">
+                      {player!.runs}
+                    </span>
+                    <span className="w-7 text-right text-slate-600">
+                      {player!.balls}
+                    </span>
+                    <span className="hidden w-6 text-right text-slate-600 sm:block">
+                      {player!.fours}
+                    </span>
+                    <span className="hidden w-6 text-right text-slate-600 sm:block">
+                      {player!.sixes}
+                    </span>
+                    <span className="w-11 text-right text-slate-600">
+                      {player!.strikeRate.toFixed(1)}
+                    </span>
+                  </div>
+                ))}
+
+              {/* Bowler row */}
+              <div className="grid grid-cols-[1fr_repeat(4,auto)] items-center gap-3 bg-slate-50 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                <span>Bowler</span>
+                <span className="w-8 text-right">O</span>
+                <span className="w-7 text-right">R</span>
+                <span className="w-7 text-right">W</span>
+                <span className="w-11 text-right">ECO</span>
+              </div>
+              <div className="grid grid-cols-[1fr_repeat(4,auto)] items-center gap-3 px-4 py-2 text-xs tabular-nums">
+                <span className="truncate font-semibold text-slate-900">
+                  {scorecard.currentBowler?.name ?? "—"}
+                </span>
+                <span className="w-8 text-right text-slate-600">
+                  {scorecard.currentBowler?.overs ?? "—"}
+                </span>
+                <span className="w-7 text-right text-slate-600">
+                  {scorecard.currentBowler?.runsConceded ?? "—"}
+                </span>
+                <span className="w-7 text-right font-extrabold text-cricket-900">
+                  {scorecard.currentBowler?.wickets ?? "—"}
+                </span>
+                <span className="w-11 text-right text-slate-600">
+                  {scorecard.currentBowler
+                    ? scorecard.currentBowler.economy.toFixed(2)
+                    : "—"}
+                </span>
+              </div>
             </div>
-          ) : scorecard ? (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
-                <span className="font-medium text-emerald-300">
-                  {match?.title ?? "Live Match"} · Game #{scorecard.gameNo}
-                </span>
-                <span className="text-slate-400">
-                  {match?.venue} · Innings {scorecard.currentInnings}
-                </span>
-              </div>
-
-              <div className="mt-3 flex flex-wrap items-end justify-between gap-4">
-                <div>
-                  <div className="text-sm font-semibold uppercase tracking-wider text-slate-300">
-                    {scorecard.battingTeam}
-                  </div>
-                  <div className="mt-0.5 flex items-baseline gap-2.5 tabular-nums">
-                    <span className="text-4xl font-black tracking-tight text-white sm:text-5xl">
-                      {scorecard.runs}/{scorecard.wickets}
-                    </span>
-                    <span className="text-lg font-semibold text-emerald-300">
-                      ({scorecard.overs} ov)
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex gap-4 tabular-nums">
-                  <div className="text-right">
-                    <div className="text-[11px] uppercase tracking-wide text-slate-400">
-                      CRR
-                    </div>
-                    <div className="text-xl font-bold text-white">
-                      {scorecard.runRate.toFixed(2)}
-                    </div>
-                  </div>
-                  {scorecard.target !== undefined && (
-                    <div className="text-right">
-                      <div className="text-[11px] uppercase tracking-wide text-slate-400">
-                        Target
-                      </div>
-                      <div className="text-xl font-bold text-amber-300">
-                        {scorecard.target}
-                      </div>
-                    </div>
-                  )}
-                  {scorecard.requiredRunRate !== undefined &&
-                    scorecard.runsRequired !== undefined &&
-                    scorecard.runsRequired > 0 && (
-                      <div className="text-right">
-                        <div className="text-[11px] uppercase tracking-wide text-slate-400">
-                          RRR
-                        </div>
-                        <div className="text-xl font-bold text-sky-300">
-                          {scorecard.requiredRunRate.toFixed(2)}
-                        </div>
-                      </div>
-                    )}
-                </div>
-              </div>
-
-              {/* Chase / Result bar */}
-              {(scorecard.result || scorecard.runsRequired !== undefined) && (
-                <div className="mt-3 rounded-xl bg-pitch-950/70 px-3 py-2 text-xs font-semibold text-amber-200">
-                  {scorecard.result
-                    ? scorecard.result
-                    : `${scorecard.battingTeam} need ${scorecard.runsRequired} runs from ${scorecard.ballsRemaining} balls`}
-                </div>
-              )}
-
-              {/* Crease & Bowler strip */}
-              <div className="mt-4 grid gap-2 border-t border-emerald-900/60 pt-3 sm:grid-cols-3">
-                <div className="rounded-xl bg-pitch-950/50 px-3 py-2 text-xs">
-                  <span className="text-slate-400">Striker</span>
-                  <div className="mt-0.5 flex items-center justify-between font-semibold text-white tabular-nums">
-                    <span>{scorecard.striker?.name ?? "—"} *</span>
-                    <span>
-                      {scorecard.striker
-                        ? `${scorecard.striker.runs} (${scorecard.striker.balls})`
-                        : "—"}
-                    </span>
-                  </div>
-                </div>
-                <div className="rounded-xl bg-pitch-950/50 px-3 py-2 text-xs">
-                  <span className="text-slate-400">Non-striker</span>
-                  <div className="mt-0.5 flex items-center justify-between font-semibold text-slate-200 tabular-nums">
-                    <span>{scorecard.nonStriker?.name ?? "—"}</span>
-                    <span>
-                      {scorecard.nonStriker
-                        ? `${scorecard.nonStriker.runs} (${scorecard.nonStriker.balls})`
-                        : "—"}
-                    </span>
-                  </div>
-                </div>
-                <div className="rounded-xl bg-pitch-950/50 px-3 py-2 text-xs">
-                  <span className="text-slate-400">Bowler</span>
-                  <div className="mt-0.5 flex items-center justify-between font-semibold text-slate-200 tabular-nums">
-                    <span>{scorecard.currentBowler?.name ?? "—"}</span>
-                    <span>
-                      {scorecard.currentBowler
-                        ? `${scorecard.currentBowler.wickets}/${scorecard.currentBowler.runsConceded} (${scorecard.currentBowler.overs})`
-                        : "—"}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* This Over */}
-              <div className="mt-3 flex items-center gap-2 overflow-x-auto pt-1">
-                <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 shrink-0">
-                  This over:
-                </span>
-                {latestInningsBalls.length === 0 ? (
-                  <span className="text-xs text-slate-500">Waiting for first ball…</span>
-                ) : (
-                  latestInningsBalls.map((b) => <BallBadge key={b.seq} ball={b} />)
-                )}
-              </div>
-            </>
-          ) : (
-            <p className="py-6 text-center text-sm text-slate-400">
-              No scorecard available yet.
-            </p>
-          )}
-        </section>
+          </section>
+        )}
 
         {/* G2: AI Innings Summary Banner */}
         {activeSummary && (
           <section
             aria-label="AI innings summary"
-            className="mt-4 rounded-2xl border border-amber-400/30 bg-amber-500/10 p-4"
+            className="mt-4 rounded-2xl border border-amber-300 bg-amber-50 p-4 shadow-sm"
           >
-            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-300">
-              <Sparkles className="h-4 w-4" />
+            <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-amber-900">
+              <Sparkles className="h-4 w-4 text-amber-600" />
               {activeSummary.title}
             </div>
-            <ul className="mt-2 space-y-1 text-sm text-amber-100">
+            <ul className="mt-2 space-y-1 text-sm text-amber-950">
               {activeSummary.highlights.map((h, i) => (
                 <li key={i} className="flex gap-2">
-                  <span className="font-bold text-amber-400">{i + 1}.</span>
+                  <span className="font-bold text-amber-700">{i + 1}.</span>
                   <span>{h}</span>
                 </li>
               ))}
@@ -754,28 +860,21 @@ export default function App() {
           </section>
         )}
 
-        {/* Mobile-first Tabs */}
+        {/* Desktop inline tabs (phones use bottom tab bar) */}
         <nav
           aria-label="Match centre sections"
-          className="mt-4 grid grid-cols-4 gap-1 rounded-xl border border-emerald-900/60 bg-pitch-900 p-1"
+          className="mt-4 hidden grid-cols-4 gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-sm md:grid"
         >
-          {(
-            [
-              { id: "feed", label: "Balls", icon: Activity },
-              { id: "predict", label: "Predict", icon: Trophy },
-              { id: "chat", label: "Chat", icon: MessageSquare },
-              { id: "ask", label: "Ask AI", icon: Sparkles },
-            ] as const
-          ).map(({ id, label, icon: Icon }) => (
+          {navItems.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               type="button"
               onClick={() => setTab(id)}
               aria-current={tab === id ? "page" : undefined}
-              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition sm:text-sm ${
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cricket-700 ${
                 tab === id
-                  ? "bg-emerald-500 text-pitch-950"
-                  : "text-slate-400 hover:bg-pitch-800 hover:text-white"
+                  ? "bg-cricket-900 text-white shadow-sm"
+                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
               }`}
             >
               <Icon className="h-4 w-4" />
@@ -788,75 +887,105 @@ export default function App() {
         <div className="mt-4">
           {tab === "feed" && (
             <section
-              aria-label="Ball-by-ball commentary feed"
-              className="rounded-2xl border border-emerald-900/60 bg-pitch-900"
+              aria-label="Ball-by-ball commentary grouped by over"
+              className="space-y-3"
             >
-              <div className="flex items-center justify-between border-b border-emerald-900/50 px-4 py-3">
-                <h2 className="text-sm font-bold text-white">Ball-by-ball feed</h2>
-                <span className="text-[11px] text-slate-400 tabular-nums">
-                  {balls.length > 0 ? `Latest seq #${balls[0].seq}` : "Waiting"}
-                </span>
-              </div>
-
-              {balls.length === 0 ? (
-                <div className="px-4 py-10 text-center text-sm text-slate-400">
-                  No deliveries bowled yet. The live feed updates automatically.
+              {overGroups.length === 0 ? (
+                <div className="rounded-2xl border border-slate-200 bg-white px-4 py-10 text-center text-sm text-slate-500 shadow-sm">
+                  No deliveries bowled yet. Live commentary updates automatically.
                 </div>
               ) : (
-                <ul className="divide-y divide-emerald-900/40">
-                  {balls.map((ball) => (
-                    <li
-                      key={ball.seq}
-                      className="flex items-start gap-3 px-4 py-3 transition hover:bg-pitch-800/40"
-                    >
-                      <div className="flex flex-col items-center gap-1 shrink-0 w-10">
-                        <span className="text-[11px] font-bold text-slate-400 tabular-nums">
-                          {ball.over}.{ball.ball}
+                overGroups.map((group) => (
+                  <div
+                    key={group.key}
+                    className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+                  >
+                    {/* Over group header */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-cricket-50 px-4 py-2">
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="rounded-md bg-cricket-900 px-2 py-0.5 text-[11px] font-extrabold text-white tabular-nums">
+                          OV {group.over + 1}
                         </span>
-                        <BallBadge ball={ball} size="sm" />
+                        <span className="font-bold text-slate-800">
+                          {group.battingTeam} · Inn {group.innings}
+                        </span>
+                        <span className="text-slate-500 hidden sm:inline">
+                          ({group.bowler})
+                        </span>
                       </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-300">
-                          <span className="font-semibold text-white">
-                            {ball.bowler} to {ball.batter}
-                          </span>
-                          <span className="text-slate-500">· Inn {ball.innings}</span>
-                          <span className="text-slate-600 tabular-nums">
-                            #{ball.seq}
-                          </span>
+                      <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1">
+                          {[...group.balls].reverse().map((b) => (
+                            <BallBadge key={b.seq} ball={b} size="sm" />
+                          ))}
                         </div>
-                        <p className="mt-1 text-sm text-slate-200 leading-snug">
-                          {ball.commentary ?? (
-                            <span className="text-slate-500 italic">
-                              Generating AI commentary…
-                            </span>
-                          )}
-                        </p>
+                        <span className="text-xs font-extrabold text-cricket-900 tabular-nums">
+                          {group.totalRuns} run{group.totalRuns === 1 ? "" : "s"}
+                          {group.wickets > 0 ? ` · ${group.wickets}W` : ""}
+                        </span>
                       </div>
-                    </li>
-                  ))}
-                </ul>
+                    </div>
+
+                    {/* Deliveries inside this over */}
+                    <ul className="divide-y divide-slate-100">
+                      {group.balls.map((ball) => (
+                        <li
+                          key={ball.seq}
+                          className="flex items-start gap-3 px-4 py-3 hover:bg-slate-50/80"
+                        >
+                          <div className="flex w-10 shrink-0 flex-col items-center gap-1">
+                            <span className="text-[11px] font-bold text-slate-500 tabular-nums">
+                              {ball.over}.{ball.ball}
+                            </span>
+                            <BallBadge ball={ball} size="sm" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-600">
+                              <span className="font-bold text-slate-900">
+                                {ball.bowler} to {ball.batter}
+                              </span>
+                              <span className="text-slate-400 tabular-nums">
+                                #{ball.seq}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-sm leading-snug text-slate-700">
+                              {ball.commentary ?? (
+                                <span className="italic text-slate-400">
+                                  Generating AI commentary…
+                                </span>
+                              )}
+                            </p>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))
               )}
             </section>
           )}
 
           {tab === "predict" && (
             <div className="grid gap-4 lg:grid-cols-2">
-              <section className="rounded-2xl border border-emerald-900/60 bg-pitch-900 p-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-bold text-white">
+              <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-extrabold text-slate-900">
                     Predict next over runs
                   </h2>
-                  <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+                  <span className="rounded-full bg-cricket-100 px-2.5 py-0.5 text-[11px] font-bold text-cricket-900">
                     Exact +10 · Next +3
                   </span>
                 </div>
 
                 {openTarget ? (
                   <>
-                    <p className="mt-2 text-xs text-slate-300">
-                      Open now: <strong>Innings {openTarget.innings}, Over {openTarget.over + 1}</strong>.
-                      Locks automatically when the first ball of that over is bowled.
+                    <p className="mt-2 text-xs text-slate-600">
+                      Open now:{" "}
+                      <strong>
+                        Innings {openTarget.innings}, Over {openTarget.over + 1}
+                      </strong>
+                      . Locks automatically when the first ball of that over is
+                      bowled.
                     </p>
                     <div className="mt-3 grid grid-cols-3 gap-2">
                       {(["0-5", "6-10", "11+"] as const).map((bucket) => (
@@ -865,7 +994,7 @@ export default function App() {
                           type="button"
                           disabled={predLoading}
                           onClick={() => void handlePredict(bucket)}
-                          className="rounded-xl border border-emerald-500/40 bg-pitch-800 py-3 text-center text-sm font-black text-white transition hover:border-emerald-400 hover:bg-emerald-500 hover:text-pitch-950 disabled:opacity-50"
+                          className="rounded-xl border border-cricket-700/30 bg-cricket-50 py-3 text-center text-sm font-black text-cricket-900 transition hover:bg-cricket-900 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cricket-700 disabled:opacity-50"
                         >
                           {bucket}
                           <span className="block text-[10px] font-medium opacity-80">
@@ -876,20 +1005,20 @@ export default function App() {
                     </div>
                   </>
                 ) : (
-                  <p className="mt-3 text-xs text-slate-400">
+                  <p className="mt-3 text-xs text-slate-500">
                     Waiting for the next over or new game to open predictions.
                   </p>
                 )}
 
                 {predStatus && (
-                  <p className="mt-3 rounded-lg bg-emerald-500/15 px-3 py-2 text-xs text-emerald-200">
+                  <p className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-900">
                     {predStatus}
                   </p>
                 )}
                 {predError && (
                   <p
                     role="alert"
-                    className="mt-3 rounded-lg bg-red-500/15 px-3 py-2 text-xs text-red-200"
+                    className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700"
                   >
                     {predError}
                   </p>
@@ -899,41 +1028,43 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setAuthOpen(true)}
-                    className="mt-3 w-full rounded-xl bg-emerald-500 py-2 text-xs font-bold text-pitch-950 hover:bg-emerald-400"
+                    className="mt-3 w-full rounded-xl bg-cricket-900 py-2 text-xs font-bold text-white hover:bg-cricket-800"
                   >
                     Sign in to predict and score points
                   </button>
                 )}
 
                 {predictions.length > 0 && (
-                  <div className="mt-4 border-t border-emerald-900/50 pt-3">
-                    <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                  <div className="mt-4 border-t border-slate-100 pt-3">
+                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                       Your predictions
                     </h3>
                     <ul className="mt-2 space-y-1.5 text-xs">
                       {predictions.slice(0, 8).map((p) => (
                         <li
                           key={p.id}
-                          className="flex items-center justify-between rounded-lg bg-pitch-950/60 px-3 py-1.5"
+                          className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-1.5"
                         >
-                          <span>
+                          <span className="text-slate-700">
                             Inn {p.innings} · Ov {p.over + 1} · Pick{" "}
-                            <strong>{p.bucket}</strong>
+                            <strong className="text-slate-900">{p.bucket}</strong>
                           </span>
                           {p.settled ? (
                             <span
                               className={`font-bold ${
                                 p.points === 10
-                                  ? "text-emerald-400"
+                                  ? "text-emerald-700"
                                   : p.points === 3
-                                    ? "text-amber-300"
-                                    : "text-slate-400"
+                                    ? "text-amber-700"
+                                    : "text-slate-500"
                               }`}
                             >
                               {p.actualRuns} runs (+{p.points})
                             </span>
                           ) : (
-                            <span className="text-sky-300">Pending</span>
+                            <span className="font-semibold text-sky-700">
+                              Pending
+                            </span>
                           )}
                         </li>
                       ))}
@@ -942,37 +1073,40 @@ export default function App() {
                 )}
               </section>
 
-              <section className="rounded-2xl border border-emerald-900/60 bg-pitch-900 p-4">
+              <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                 <div className="flex items-center gap-2">
-                  <Award className="h-4 w-4 text-amber-300" />
-                  <h2 className="text-sm font-bold text-white">Live leaderboard</h2>
+                  <Award className="h-4 w-4 text-amber-600" />
+                  <h2 className="text-sm font-extrabold text-slate-900">
+                    Live leaderboard
+                  </h2>
                 </div>
                 {leaderboard.length === 0 ? (
-                  <p className="mt-4 text-xs text-slate-400">
-                    No settled predictions yet. Make a pick before the next over starts!
+                  <p className="mt-4 text-xs text-slate-500">
+                    No settled predictions yet. Make a pick before the next over
+                    starts!
                   </p>
                 ) : (
-                  <ul className="mt-3 divide-y divide-emerald-900/40 text-sm">
+                  <ul className="mt-3 divide-y divide-slate-100 text-sm">
                     {leaderboard.map((entry) => (
                       <li
                         key={entry.userId}
                         className="flex items-center justify-between py-2"
                       >
                         <div className="flex items-center gap-2.5">
-                          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-pitch-800 text-xs font-bold text-emerald-300 tabular-nums">
+                          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-cricket-100 text-xs font-extrabold text-cricket-900 tabular-nums">
                             {entry.rank}
                           </span>
                           <div>
-                            <div className="font-semibold text-white">
+                            <div className="font-bold text-slate-900">
                               {entry.userName}
                             </div>
-                            <div className="text-[11px] text-slate-400">
-                              {entry.exactHits} exact · {entry.adjacentHits} close ·{" "}
-                              {entry.predictions} picks
+                            <div className="text-[11px] text-slate-500">
+                              {entry.exactHits} exact · {entry.adjacentHits}{" "}
+                              close · {entry.predictions} picks
                             </div>
                           </div>
                         </div>
-                        <span className="text-base font-black text-emerald-400 tabular-nums">
+                        <span className="text-base font-black text-cricket-900 tabular-nums">
                           {entry.points} pts
                         </span>
                       </li>
@@ -986,37 +1120,41 @@ export default function App() {
           {tab === "chat" && (
             <section
               aria-label="Live fan chat"
-              className="flex h-[28rem] flex-col rounded-2xl border border-emerald-900/60 bg-pitch-900"
+              className="flex h-[26rem] flex-col rounded-2xl border border-slate-200 bg-white shadow-sm"
             >
-              <div className="flex items-center justify-between border-b border-emerald-900/50 px-4 py-3">
-                <h2 className="text-sm font-bold text-white">Fan chat</h2>
-                <span className="text-[11px] text-slate-400">
+              <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                <h2 className="text-sm font-extrabold text-slate-900">
+                  Fan chat
+                </h2>
+                <span className="text-[11px] font-medium text-slate-500">
                   5 msgs / 10s · AI moderated
                 </span>
               </div>
 
               <div className="flex-1 space-y-2 overflow-y-auto px-4 py-3">
                 {chatMessages.length === 0 ? (
-                  <p className="py-10 text-center text-xs text-slate-400">
+                  <p className="py-10 text-center text-xs text-slate-500">
                     No messages yet. Cheer your team!
                   </p>
                 ) : (
                   chatMessages.map((msg) => (
                     <div
                       key={msg.id}
-                      className="rounded-xl bg-pitch-950/60 px-3 py-2 text-sm"
+                      className="rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 text-sm"
                     >
                       <div className="flex items-center gap-2 text-[11px]">
-                        <span className="font-bold text-emerald-300">
+                        <span className="font-bold text-cricket-900">
                           {msg.userName}
                         </span>
                         {msg.role === "admin" && (
-                          <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
                             ADMIN
                           </span>
                         )}
                       </div>
-                      <p className="mt-0.5 text-slate-100 break-words">{msg.text}</p>
+                      <p className="mt-0.5 break-words text-slate-800">
+                        {msg.text}
+                      </p>
                     </div>
                   ))
                 )}
@@ -1025,12 +1163,12 @@ export default function App() {
 
               <form
                 onSubmit={handleSendChat}
-                className="border-t border-emerald-900/50 p-3"
+                className="border-t border-slate-100 p-3"
               >
                 {chatError && (
                   <p
                     role="alert"
-                    className="mb-2 rounded-lg bg-red-500/15 px-3 py-1.5 text-xs text-red-200"
+                    className="mb-2 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700"
                   >
                     {chatError}
                   </p>
@@ -1044,13 +1182,13 @@ export default function App() {
                     placeholder={
                       user ? "Say something to the crowd…" : "Sign in to chat…"
                     }
-                    className="flex-1 rounded-xl border border-emerald-900 bg-pitch-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                    className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:border-cricket-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cricket-700/30"
                   />
                   <button
                     type="submit"
                     disabled={chatSending}
                     aria-label="Send message"
-                    className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 px-3.5 py-2 text-sm font-bold text-pitch-950 hover:bg-emerald-400 disabled:opacity-50"
+                    className="inline-flex items-center justify-center rounded-xl bg-cricket-900 px-3.5 py-2 text-sm font-bold text-white hover:bg-cricket-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cricket-700 disabled:opacity-50"
                   >
                     <Send className="h-4 w-4" />
                   </button>
@@ -1062,14 +1200,14 @@ export default function App() {
           {tab === "ask" && (
             <section
               aria-label="Ask the match AI"
-              className="rounded-2xl border border-emerald-900/60 bg-pitch-900 p-4"
+              className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
             >
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-bold text-white flex items-center gap-1.5">
-                  <Sparkles className="h-4 w-4 text-emerald-400" />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="flex items-center gap-1.5 text-sm font-extrabold text-slate-900">
+                  <Sparkles className="h-4 w-4 text-cricket-700" />
                   Ask the match
                 </h2>
-                <span className="text-[11px] text-emerald-300/90">
+                <span className="text-[11px] font-semibold text-cricket-700">
                   Grounded strictly in stored data
                 </span>
               </div>
@@ -1080,7 +1218,7 @@ export default function App() {
                     key={q}
                     type="button"
                     onClick={() => void handleAsk(q)}
-                    className="rounded-full border border-emerald-800 bg-pitch-800 px-2.5 py-1 text-[11px] text-slate-200 hover:border-emerald-400 hover:text-white"
+                    className="rounded-full border border-slate-200 bg-cricket-50 px-2.5 py-1 text-[11px] font-medium text-cricket-900 hover:border-cricket-700 hover:bg-cricket-100"
                   >
                     {q}
                   </button>
@@ -1100,19 +1238,23 @@ export default function App() {
                   value={askInput}
                   onChange={(e) => setAskInput(e.target.value)}
                   placeholder="Ask e.g. who is the top scorer?"
-                  className="flex-1 rounded-xl border border-emerald-900 bg-pitch-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                  className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:border-cricket-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cricket-700/30"
                 />
                 {voiceSupported && (
                   <button
                     type="button"
                     onClick={handleVoiceAsk}
                     disabled={askLoading}
-                    aria-label={listening ? "Listening for your question" : "Ask using voice"}
-                    title={listening ? "Listening..." : "Ask using voice"}
-                    className={`inline-flex items-center justify-center rounded-xl border px-3 py-2 transition disabled:opacity-50 ${
+                    aria-label={
                       listening
-                        ? "border-red-400 bg-red-500/20 text-red-200 animate-pulse"
-                        : "border-emerald-800 bg-pitch-800 text-emerald-300 hover:border-emerald-400 hover:text-white"
+                        ? "Listening for your question"
+                        : "Ask using voice"
+                    }
+                    title={listening ? "Listening..." : "Ask using voice"}
+                    className={`inline-flex items-center justify-center rounded-xl border px-3 py-2 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cricket-700 disabled:opacity-50 ${
+                      listening
+                        ? "border-red-400 bg-red-50 text-red-700 animate-pulse"
+                        : "border-slate-300 bg-cricket-50 text-cricket-900 hover:border-cricket-700"
                     }`}
                   >
                     {listening ? (
@@ -1125,32 +1267,33 @@ export default function App() {
                 <button
                   type="submit"
                   disabled={askLoading}
-                  className="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-bold text-pitch-950 hover:bg-emerald-400 disabled:opacity-50"
+                  className="rounded-xl bg-cricket-900 px-4 py-2 text-sm font-bold text-white hover:bg-cricket-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cricket-700 disabled:opacity-50"
                 >
                   {askLoading ? "…" : "Ask"}
                 </button>
               </form>
               {voiceError && (
-                <p role="alert" className="mt-2 text-xs text-amber-300">
+                <p role="alert" className="mt-2 text-xs font-medium text-amber-800">
                   {voiceError}
                 </p>
               )}
 
               <div className="mt-4 space-y-2.5">
                 {qaHistory.length === 0 ? (
-                  <p className="py-6 text-center text-xs text-slate-400">
-                    Try a question above. Out-of-scope questions are refused instead of hallucinated.
+                  <p className="py-6 text-center text-xs text-slate-500">
+                    Try a question above. Out-of-scope questions are refused
+                    instead of hallucinated.
                   </p>
                 ) : (
                   qaHistory.map((item) => (
                     <div
                       key={item.id}
-                      className="rounded-xl border border-emerald-900/50 bg-pitch-950/60 p-3 text-sm"
+                      className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm"
                     >
-                      <div className="text-xs font-semibold text-emerald-300">
+                      <div className="text-xs font-bold text-cricket-900">
                         Q: {item.question}
                       </div>
-                      <p className="mt-1 text-slate-100">{item.answer}</p>
+                      <p className="mt-1 text-slate-800">{item.answer}</p>
                     </div>
                   ))
                 )}
@@ -1159,6 +1302,36 @@ export default function App() {
           )}
         </div>
       </main>
+
+      {/* Fixed Bottom Tabs for Phones */}
+      <nav
+        aria-label="Mobile match centre navigation"
+        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t border-slate-200 bg-white/95 backdrop-blur-md pb-safe md:hidden"
+      >
+        {navItems.map(({ id, label, icon: Icon }) => {
+          const active = tab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              aria-current={active ? "page" : undefined}
+              className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cricket-700 ${
+                active ? "text-cricket-900" : "text-slate-500"
+              }`}
+            >
+              <span
+                className={`flex h-7 w-12 items-center justify-center rounded-full transition ${
+                  active ? "bg-cricket-100 text-cricket-900" : ""
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+              </span>
+              {label}
+            </button>
+          );
+        })}
+      </nav>
 
       <AuthModal
         open={authOpen}
