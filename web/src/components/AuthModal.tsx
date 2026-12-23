@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import type { PublicUser } from "@krikbuzz/shared";
 import { api, ApiError } from "../api.ts";
@@ -16,6 +16,17 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const firstInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    firstInputRef.current?.focus();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -64,11 +75,12 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
         <div className="mt-4 grid grid-cols-2 rounded-xl bg-pitch-950 p-1 text-sm">
           <button
             type="button"
+            aria-pressed={mode === "signup"}
             onClick={() => {
               setMode("signup");
               setError(null);
             }}
-            className={`rounded-lg py-1.5 font-medium transition ${
+            className={`rounded-lg py-1.5 font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
               mode === "signup"
                 ? "bg-emerald-500 text-pitch-950"
                 : "text-slate-400 hover:text-white"
@@ -78,11 +90,12 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
           </button>
           <button
             type="button"
+            aria-pressed={mode === "login"}
             onClick={() => {
               setMode("login");
               setError(null);
             }}
-            className={`rounded-lg py-1.5 font-medium transition ${
+            className={`rounded-lg py-1.5 font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
               mode === "login"
                 ? "bg-emerald-500 text-pitch-950"
                 : "text-slate-400 hover:text-white"
@@ -97,24 +110,26 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
             <label className="block text-sm">
               <span className="text-slate-300">Name</span>
               <input
+                ref={firstInputRef}
                 type="text"
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. Rohan"
-                className="mt-1 w-full rounded-xl border border-emerald-900 bg-pitch-950 px-3 py-2 text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+                className="mt-1 w-full rounded-xl border border-emerald-900 bg-pitch-950 px-3 py-2 text-white placeholder-slate-500 focus:border-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
               />
             </label>
           )}
           <label className="block text-sm">
             <span className="text-slate-300">Email</span>
             <input
+              ref={mode === "login" ? firstInputRef : undefined}
               type="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="fan@example.com"
-              className="mt-1 w-full rounded-xl border border-emerald-900 bg-pitch-950 px-3 py-2 text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+              className="mt-1 w-full rounded-xl border border-emerald-900 bg-pitch-950 px-3 py-2 text-white placeholder-slate-500 focus:border-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
             />
           </label>
           <label className="block text-sm">
@@ -126,7 +141,7 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Min 6 characters"
-              className="mt-1 w-full rounded-xl border border-emerald-900 bg-pitch-950 px-3 py-2 text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+              className="mt-1 w-full rounded-xl border border-emerald-900 bg-pitch-950 px-3 py-2 text-white placeholder-slate-500 focus:border-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
             />
           </label>
 

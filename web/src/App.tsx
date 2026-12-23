@@ -555,8 +555,9 @@ export default function App() {
               <button
                 key={m.id}
                 type="button"
+                aria-pressed={m.id === matchId}
                 onClick={() => setMatchId(m.id)}
-                className={`whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                className={`whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
                   m.id === matchId
                     ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
                     : "border-emerald-900 bg-pitch-900 text-slate-400 hover:text-white"
@@ -1037,12 +1038,13 @@ export default function App() {
                 <div className="flex gap-2">
                   <input
                     type="text"
+                    aria-label="Fan chat message"
                     value={chatInput}
                     onChange={(e) => setChatInput(e.target.value)}
                     placeholder={
                       user ? "Say something to the crowd…" : "Sign in to chat…"
                     }
-                    className="flex-1 rounded-xl border border-emerald-900 bg-pitch-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+                    className="flex-1 rounded-xl border border-emerald-900 bg-pitch-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
                   />
                   <button
                     type="submit"
@@ -1094,10 +1096,11 @@ export default function App() {
               >
                 <input
                   type="text"
+                  aria-label="Ask the match a question"
                   value={askInput}
                   onChange={(e) => setAskInput(e.target.value)}
                   placeholder="Ask e.g. who is the top scorer?"
-                  className="flex-1 rounded-xl border border-emerald-900 bg-pitch-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+                  className="flex-1 rounded-xl border border-emerald-900 bg-pitch-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
                 />
                 {voiceSupported && (
                   <button
