@@ -3,6 +3,8 @@ import {
   Activity,
   Award,
   MessageSquare,
+  Mic,
+  MicOff,
   Radio,
   Send,
   Sparkles,
@@ -95,6 +97,11 @@ export default function App() {
 
   const [askInput, setAskInput] = useState("");
   const [askLoading, setAskLoading] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const voiceSupported =
+    typeof window !== "undefined" &&
+    ("SpeechRecognition" in window || "webkitSpeechRecognition" in window);
 
   const [predStatus, setPredStatus] = useState<string | null>(null);
   const [predError, setPredError] = useState<string | null>(null);
@@ -382,6 +389,51 @@ export default function App() {
       ]);
     } finally {
       setAskLoading(false);
+    }
+  }
+
+  function handleVoiceAsk() {
+    if (!voiceSupported || listening) return;
+    setVoiceError(null);
+
+    const SpeechRecognitionCtor = (
+      window as unknown as {
+        SpeechRecognition?: new () => any;
+        webkitSpeechRecognition?: new () => any;
+      }
+    ).SpeechRecognition ??
+      (
+        window as unknown as {
+          webkitSpeechRecognition?: new () => any;
+        }
+      ).webkitSpeechRecognition;
+
+    if (!SpeechRecognitionCtor) return;
+
+    const recognition = new SpeechRecognitionCtor();
+    recognition.lang = "en-IN";
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+
+    recognition.onstart = () => setListening(true);
+    recognition.onend = () => setListening(false);
+    recognition.onerror = () => {
+      setListening(false);
+      setVoiceError("Could not capture voice. Please try again or type your question.");
+    };
+    recognition.onresult = (event: any) => {
+      const transcript = String(event.results?.[0]?.[0]?.transcript ?? "").trim();
+      if (transcript) {
+        setAskInput(transcript);
+        void handleAsk(transcript);
+      }
+    };
+
+    try {
+      recognition.start();
+    } catch {
+      setListening(false);
+      setVoiceError("Voice recognition could not start. Please type your question.");
     }
   }
 
@@ -1047,6 +1099,26 @@ export default function App() {
                   placeholder="Ask e.g. who is the top scorer?"
                   className="flex-1 rounded-xl border border-emerald-900 bg-pitch-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
                 />
+                {voiceSupported && (
+                  <button
+                    type="button"
+                    onClick={handleVoiceAsk}
+                    disabled={askLoading}
+                    aria-label={listening ? "Listening for your question" : "Ask using voice"}
+                    title={listening ? "Listening..." : "Ask using voice"}
+                    className={`inline-flex items-center justify-center rounded-xl border px-3 py-2 transition disabled:opacity-50 ${
+                      listening
+                        ? "border-red-400 bg-red-500/20 text-red-200 animate-pulse"
+                        : "border-emerald-800 bg-pitch-800 text-emerald-300 hover:border-emerald-400 hover:text-white"
+                    }`}
+                  >
+                    {listening ? (
+                      <MicOff className="h-4 w-4" />
+                    ) : (
+                      <Mic className="h-4 w-4" />
+                    )}
+                  </button>
+                )}
                 <button
                   type="submit"
                   disabled={askLoading}
@@ -1055,6 +1127,11 @@ export default function App() {
                   {askLoading ? "…" : "Ask"}
                 </button>
               </form>
+              {voiceError && (
+                <p role="alert" className="mt-2 text-xs text-amber-300">
+                  {voiceError}
+                </p>
+              )}
 
               <div className="mt-4 space-y-2.5">
                 {qaHistory.length === 0 ? (
