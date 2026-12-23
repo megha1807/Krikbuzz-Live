@@ -1,6 +1,9 @@
 import express from "express";
 import cors from "cors";
 import bcrypt from "bcryptjs";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { computeScorecard, isValidBucket } from "@krikbuzz/shared";
 import type { AppDatabase } from "./db.js";
@@ -379,6 +382,20 @@ export function createApp({ db, wsHub, simulator }: AppDependencies): express.Ex
     });
     res.status(201).json({ ball, scorecard });
   });
+
+  // Serve built web app in production (single-service deploy e.g. Railway)
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const webDistDir = path.resolve(__dirname, "../../web/dist");
+  if (fs.existsSync(webDistDir)) {
+    app.use(express.static(webDistDir));
+    app.get("*", (req, res, next) => {
+      if (req.path.startsWith("/api/") || req.path.startsWith("/ws")) {
+        next();
+        return;
+      }
+      res.sendFile(path.join(webDistDir, "index.html"));
+    });
+  }
 
   // Fallback error handler
   app.use(
