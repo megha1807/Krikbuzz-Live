@@ -1,0 +1,105 @@
+name: Live Chat & Ask Check
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: "Live base URL to verify"
+        required: true
+        default: "https://krikbuzzserver-production-6b5fc9f7.up.railway.app"
+
+jobs:
+  live-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify live chat moderation, 5/10s rate limit, and Ask AI
+        env:
+          BASE_URL: ${{ inputs.base_url }}
+        run: |
+          node -e '
+            const assert = require("node:assert/strict");
+            const BASE = process.env.BASE_URL.replace(/\/$/, "");
+            const email = "gha_check_" + Date.now() + "@example.com";
+            const password = "testPassword123!";
+
+            async function req(path, opts = {}) {
+              const res = await fetch(BASE + path, {
+                ...opts,
+                headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+              });
+              const body = await res.json().catch(() => ({}));
+              return { status: res.status, body };
+            }
+
+            (async () => {
+              // 1. Signup a fresh fan account
+              const signup = await req("/api/auth/signup", {
+                method: "POST",
+                body: JSON.stringify({ email, password, name: "LiveCheckBot" }),
+              });
+              console.log("POST /api/auth/signup ->", signup.status, "role=" + signup.body?.user?.role);
+              assert.equal(signup.status, 201);
+              const token = signup.body.token;
+              const auth = { Authorization: "Bearer " + token };
+
+              // 2. Burst 6 harmless messages (including "Contract cheer 3"):
+              //    Expect 5x 201 and 1x 429 (6th blocked before moderation)
+              const burst = await Promise.all(
+                [
+                  "Go India!",
+                  "What a shot!",
+                  "Contract cheer 3",
+                  "Nice bowling 4",
+                  "Let us go team 5",
+                  "Message number 6",
+                ].map((text) =>
+                  req("/api/matches/demo/chat", {
+                    method: "POST",
+                    headers: auth,
+                    body: JSON.stringify({ text }),
+                  })
+                )
+              );
+              const codes = burst.map((r) => r.status);
+              console.log("POST /api/matches/demo/chat (6 harmless burst) ->", JSON.stringify(codes));
+              const sorted = [...codes].sort((a, b) => a - b);
+              assert.deepEqual(sorted, [201, 201, 201, 201, 201, 429], "Expected 5x 201 and 1x 429");
+
+              // 3. Wait for 10s rate-limit window to reset, then check Hinglish insult -> 422
+              console.log("Waiting 10.5s for rate limit window to reset...");
+              await new Promise((r) => setTimeout(r, 10500));
+              const hinglish = await req("/api/matches/demo/chat", {
+                method: "POST",
+                headers: auth,
+                body: JSON.stringify({ text: "kya bakwas hai bewakoof" }),
+              });
+              console.log("POST /api/matches/demo/chat (Hinglish insult) ->", hinglish.status, hinglish.body?.error || "");
+              assert.equal(hinglish.status, 422);
+
+              // 4. Ask the match: grounded top scorer + out-of-scope refusal
+              const askScorer = await req("/api/matches/demo/ask", {
+                method: "POST",
+                body: JSON.stringify({ question: "Who is the top scorer?" }),
+              });
+              console.log("POST /api/matches/demo/ask (top scorer) ->", askScorer.status, askScorer.body?.answer);
+              assert.equal(askScorer.status, 200);
+              assert.equal(askScorer.body.grounded, true);
+
+              const askRefuse = await req("/api/matches/demo/ask", {
+                method: "POST",
+                body: JSON.stringify({ question: "Who will win?" }),
+              });
+              console.log("POST /api/matches/demo/ask (Who will win?) ->", askRefuse.status, "intent=" + askRefuse.body?.intent, askRefuse.body?.answer);
+              assert.equal(askRefuse.status, 200);
+              assert.equal(askRefuse.body.intent, "out_of_scope");
+
+              console.log("ALL LIVE CHAT & ASK CHECKS PASSED!");
+            })().catch((e) => {
+              console.error("CHECK FAILED:", e);
+              process.exit(1);
+            });
+          '
