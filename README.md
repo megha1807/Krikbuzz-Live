@@ -1,5 +1,8 @@
 # Krikbuzz Live 🏏
 
+**Live Deployment:** https://krikbuzzserver-production-6b5fc9f7.up.railway.app  
+**Health Check:** https://krikbuzzserver-production-6b5fc9f7.up.railway.app/api/health
+
 A real-time, mobile-first cricket match centre with AI commentary, grounded Q&A, over-by-over predictions, live leaderboard, moderated fan chat, and race-free WebSocket replay.
 
 ## Features Implemented
