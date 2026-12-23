@@ -14,7 +14,7 @@ export const env = {
   simulatorIntervalMs: Number(process.env.SIMULATOR_INTERVAL_MS ?? 3000),
   simulatorEnabled: (process.env.SIMULATOR_ENABLED ?? "true") !== "false",
   geminiApiKey: process.env.GEMINI_API_KEY ?? "",
-  geminiModel: process.env.GEMINI_MODEL ?? "gemini-2.0-flash",
+  geminiModel: process.env.GEMINI_MODEL ?? "gemini-3.8-flash",
 };
 
 export function assertRequiredEnv(): void {
