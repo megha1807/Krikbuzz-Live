@@ -192,7 +192,7 @@ describe("Krikbuzz Live contract tests", () => {
     }
   });
 
-  it("chat moderates abuse (422) and enforces rate limit (429)", async () => {
+  it("chat moderates English and Hinglish abuse (422) and enforces rate limit (429)", async () => {
     const abuse = await jsonReq("/api/matches/demo/chat", {
       method: "POST",
       headers: { Authorization: `Bearer ${fanToken}` },
@@ -200,9 +200,16 @@ describe("Krikbuzz Live contract tests", () => {
     });
     assert.equal(abuse.status, 422);
 
+    const hinglishAbuse = await jsonReq("/api/matches/demo/chat", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${fanToken}` },
+      body: JSON.stringify({ text: "kya bakwas khel raha hai bewakoof" }),
+    });
+    assert.equal(hinglishAbuse.status, 422);
+
     // Rate limit counts all attempts (including blocked ones) to protect moderation API
     const statuses: number[] = [];
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 4; i++) {
       const r = await jsonReq("/api/matches/demo/chat", {
         method: "POST",
         headers: { Authorization: `Bearer ${fanToken}` },
@@ -210,8 +217,8 @@ describe("Krikbuzz Live contract tests", () => {
       });
       statuses.push(r.status);
     }
-    assert.deepEqual(statuses.slice(0, 4), [201, 201, 201, 201]);
-    assert.equal(statuses[4], 429);
+    assert.deepEqual(statuses.slice(0, 3), [201, 201, 201]);
+    assert.equal(statuses[3], 429);
   });
 
   it("ask the match answers grounded stats and refuses out-of-scope questions", async () => {

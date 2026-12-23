@@ -221,10 +221,11 @@ export async function generateBallCommentary(
 // ---- M5: Chat moderation (blocks abuse with HTTP 422) ----
 
 const ABUSIVE_PATTERNS: RegExp[] = [
-  /\b(idiot|moron|stupid\s+bitch|bastard|asshole|fuck(?:ing|er|off)?|shit(?:ty|head)?|bitch|slut|whore|dickhead|cunt|retard|scumbag)\b/i,
+  /\b(idiot|moron|stupid\s+bitch|bastard|asshole|fuck(?:ing|er|off)?|shit(?:ty|head)?|bitch|slut|whore|dickhead|cunt|retard|scumbag|loser|trash\s+player)\b/i,
   /\b(kill\s+yourself|kys|go\s+die|die\s+you)\b/i,
   /\b(hate\s+all|go\s+back\s+to\s+your\s+country)\b/i,
-  /\b(bc|mc|madarchod|behenchod|chutiya|gandu|harami)\b/i,
+  // Common Hinglish / Hindi-Romanized abuse (works even when Gemini is unavailable)
+  /\b(bc|mc|bkl|mkc|bhenchod|behenchod|madarchod|maderchod|chutiya|chutia|chutiyapa|gandu|gaandu|harami|haramkhor|kamina|kameena|kutta|kutte|kutti|saala|saale|sala|sale|ullu|bewakoof|pagal|gadha|gadhe|bhosdike|bsdk|randi|lodu|laude|lavde|chapri|chappri|nikamma|ghatiya)\b/i,
 ];
 
 export async function moderateChatMessage(
