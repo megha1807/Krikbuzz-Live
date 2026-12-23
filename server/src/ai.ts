@@ -1,0 +1,445 @@
+import type {
+  BallEvent,
+  InningsAiSummary,
+  InningsSummary,
+  Scorecard,
+} from "@krikbuzz/shared";
+import { env } from "./env.js";
+
+// ---- Optional Gemini REST helper (zero extra dependency) ----
+
+async function callGemini(prompt: string, timeoutMs = 4000): Promise<string | null> {
+  if (!env.geminiApiKey) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      env.geminiModel
+    )}:generateContent?key=${encodeURIComponent(env.geminiApiKey)}`;
+
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.3,
+          maxOutputTokens: 160,
+        },
+      }),
+    });
+
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    const text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+    return text || null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---- M6(a): One-line ball commentary (never blocks live feed) ----
+
+function templateCommentary(ball: BallEvent): string {
+  const overLabel = `${ball.over}.${ball.ball}`;
+
+  if (ball.wicket) {
+    const how = ball.wicketType ? ball.wicketType.toUpperCase() : "OUT";
+    const who = ball.dismissedBatter ?? ball.batter;
+    return `${overLabel} WICKET! ${who} is ${how} off ${ball.bowler} — huge breakthrough for ${ball.bowlingTeam}.`;
+  }
+  if (ball.extraType === "wide") {
+    return `${overLabel} Wide ball from ${ball.bowler}, straying down the leg side (+${ball.extras} extra).`;
+  }
+  if (ball.extraType === "noball") {
+    return `${overLabel} No-ball! ${ball.bowler} oversteps; ${ball.batter} picks up ${ball.runsBat} off the bat (+${ball.extras} extra).`;
+  }
+  if (ball.extraType === "bye" || ball.extraType === "legbye") {
+    return `${overLabel} ${ball.extras} ${ball.extraType}${ball.extras === 1 ? "" : "s"} stolen by ${ball.batter} off ${ball.bowler}.`;
+  }
+  if (ball.runsBat === 6) {
+    return `${overLabel} MASSIVE SIX! ${ball.batter} launches ${ball.bowler} deep into the stands.`;
+  }
+  if (ball.runsBat === 4) {
+    return `${overLabel} CRACKING FOUR! ${ball.batter} finds the gap off ${ball.bowler} with crisp timing.`;
+  }
+  if (ball.runsBat === 0) {
+    return `${overLabel} Dot ball. ${ball.bowler} keeps it tight to ${ball.batter}.`;
+  }
+  return `${overLabel} ${ball.batter} works ${ball.bowler} for ${ball.runsBat} run${ball.runsBat === 1 ? "" : "s"} to keep the board moving.`;
+}
+
+export async function generateBallCommentary(
+  ball: BallEvent,
+  scorecard: Scorecard
+): Promise<{ commentary: string; source: "llm" | "template" }> {
+  const fallback = templateCommentary(ball);
+  if (!env.geminiApiKey) {
+    return { commentary: fallback, source: "template" };
+  }
+
+  const factLine = JSON.stringify({
+    over: `${ball.over}.${ball.ball}`,
+    batter: ball.batter,
+    bowler: ball.bowler,
+    runsBat: ball.runsBat,
+    extras: ball.extras,
+    extraType: ball.extraType,
+    wicket: ball.wicket,
+    wicketType: ball.wicketType ?? "none",
+    dismissedBatter: ball.dismissedBatter ?? null,
+    score: `${scorecard.runs}/${scorecard.wickets}`,
+  });
+
+  const prompt = [
+    "Write exactly ONE punchy line of cricket commentary (max 22 words).",
+    "Use ONLY the facts in this JSON. Do NOT invent any extra numbers, speeds, or distances.",
+    factLine,
+  ].join("\n");
+
+  const llmText = await callGemini(prompt, 3500);
+  if (!llmText) {
+    return { commentary: fallback, source: "template" };
+  }
+  const singleLine = llmText.replace(/\s+/g, " ").trim().slice(0, 220);
+  return { commentary: singleLine, source: "llm" };
+}
+
+// ---- M5: Chat moderation (blocks abuse with HTTP 422) ----
+
+const ABUSIVE_PATTERNS: RegExp[] = [
+  /\b(idiot|moron|stupid\s+bitch|bastard|asshole|fuck(?:ing|er|off)?|shit(?:ty|head)?|bitch|slut|whore|dickhead|cunt|retard|scumbag)\b/i,
+  /\b(kill\s+yourself|kys|go\s+die|die\s+you)\b/i,
+  /\b(hate\s+all|go\s+back\s+to\s+your\s+country)\b/i,
+  /\b(bc|mc|madarchod|behenchod|chutiya|gandu|harami)\b/i,
+];
+
+export async function moderateChatMessage(
+  text: string
+): Promise<{ allowed: boolean; reason?: string }> {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return { allowed: false, reason: "Message cannot be empty" };
+  }
+
+  for (const pattern of ABUSIVE_PATTERNS) {
+    if (pattern.test(trimmed)) {
+      return {
+        allowed: false,
+        reason: "Message blocked by moderation: abusive or hateful language is not allowed.",
+      };
+    }
+  }
+
+  if (env.geminiApiKey) {
+    const prompt = [
+      "You are a strict live sports chat moderator.",
+      "Reply with ONLY 'ALLOW' or 'BLOCK: <short reason>'.",
+      "Block harassment, slurs, profanity, threats, hate speech, or spam.",
+      `Message: ${JSON.stringify(trimmed)}`,
+    ].join("\n");
+
+    const verdict = await callGemini(prompt, 2500);
+    if (verdict && verdict.toUpperCase().startsWith("BLOCK")) {
+      const reason =
+        verdict.replace(/^BLOCK\s*:?\s*/i, "").trim() ||
+        "Message blocked by AI moderation.";
+      return { allowed: false, reason };
+    }
+  }
+
+  return { allowed: true };
+}
+
+// ---- M6(b): Grounded "Ask the match" with numeric hallucination guard ----
+
+export interface AskResult {
+  answer: string;
+  grounded: boolean;
+  intent: string;
+  facts: Record<string, unknown>;
+}
+
+const OUT_OF_SCOPE_PATTERNS: RegExp[] = [
+  /weather|rain|temperature|forecast|humidity|wind/i,
+  /ticket|price|seat|broadcast|channel|tv|stream/i,
+  /injury|injured|fitness|medical|squad\s+news/i,
+  /pitch\s+report|toss|umpire|referee/i,
+  /who\s+will\s+win|predict\s+the\s+winner|bet|odds/i,
+  /stock|crypto|election|president|prime\s+minister|movie|recipe/i,
+];
+
+function extractNumbers(text: string): string[] {
+  return (text.match(/\d+(?:\.\d+)?/g) ?? []).map((n) => String(Number(n)));
+}
+
+function collectAllowedNumbers(value: unknown, set = new Set<string>()): Set<string> {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    set.add(String(Number(value)));
+    set.add(String(Math.round(value)));
+  } else if (typeof value === "string") {
+    for (const num of extractNumbers(value)) {
+      set.add(num);
+    }
+  } else if (Array.isArray(value)) {
+    for (const item of value) collectAllowedNumbers(item, set);
+  } else if (value && typeof value === "object") {
+    for (const v of Object.values(value)) collectAllowedNumbers(v, set);
+  }
+  return set;
+}
+
+function numbersAreGrounded(answer: string, facts: Record<string, unknown>): boolean {
+  const allowed = collectAllowedNumbers(facts);
+  const found = extractNumbers(answer);
+  return found.every((n) => allowed.has(n));
+}
+
+export async function askTheMatch(
+  question: string,
+  scorecard: Scorecard,
+  gameBalls: BallEvent[]
+): Promise<AskResult> {
+  const q = question.trim().toLowerCase();
+
+  if (!q) {
+    return {
+      answer: "Please ask a question about the current match data, such as the score, top scorer, wickets, or run rate.",
+      grounded: true,
+      intent: "empty",
+      facts: {},
+    };
+  }
+
+  // Hard refusal for out-of-scope questions
+  if (OUT_OF_SCOPE_PATTERNS.some((p) => p.test(q))) {
+    return {
+      answer:
+        "I can't answer that from the stored match data. I only have live ball-by-ball stats like score, overs, run rate, batters, bowlers, wickets, boundaries, and recent balls.",
+      grounded: true,
+      intent: "out_of_scope",
+      facts: {},
+    };
+  }
+
+  if (gameBalls.length === 0) {
+    return {
+      answer: "No deliveries have been bowled in this match yet, so there are no stats to report.",
+      grounded: true,
+      intent: "no_data",
+      facts: { balls: 0 },
+    };
+  }
+
+  const allBatters = [
+    ...(scorecard.innings1?.batters ?? []),
+    ...(scorecard.innings2?.batters ?? []),
+  ];
+  const allBowlers = [
+    ...(scorecard.innings1?.bowlers ?? []),
+    ...(scorecard.innings2?.bowlers ?? []),
+  ];
+
+  let intent = "summary";
+  let facts: Record<string, unknown> = {};
+  let deterministicAnswer = "";
+
+  if (/top\s*scorer|highest\s*scorer|most\s*runs|best\s*batter|who\s*scored\s*most/.test(q)) {
+    intent = "top_scorer";
+    const sorted = [...allBatters].sort((a, b) => b.runs - a.runs || a.balls - b.balls);
+    const top = sorted[0];
+    facts = {
+      batter: top.name,
+      runs: top.runs,
+      balls: top.balls,
+      fours: top.fours,
+      sixes: top.sixes,
+      strikeRate: top.strikeRate,
+    };
+    deterministicAnswer = `${top.name} is the top scorer with ${top.runs} runs off ${top.balls} balls (SR ${top.strikeRate}, ${top.fours} fours, ${top.sixes} sixes).`;
+  } else if (/top\s*wicket|most\s*wickets|best\s*bowler|leading\s*wicket/.test(q)) {
+    intent = "top_bowler";
+    const sorted = [...allBowlers].sort(
+      (a, b) => b.wickets - a.wickets || a.runsConceded - b.runsConceded
+    );
+    const top = sorted[0];
+    facts = {
+      bowler: top.name,
+      wickets: top.wickets,
+      runsConceded: top.runsConceded,
+      overs: top.overs,
+      economy: top.economy,
+    };
+    deterministicAnswer = `${top.name} leads the bowling with ${top.wickets} wicket${top.wickets === 1 ? "" : "s"} for ${top.runsConceded} runs in ${top.overs} overs (economy ${top.economy}).`;
+  } else if (/six|four|boundar/.test(q)) {
+    intent = "boundaries";
+    const fours =
+      (scorecard.innings1?.fours ?? 0) + (scorecard.innings2?.fours ?? 0);
+    const sixes =
+      (scorecard.innings1?.sixes ?? 0) + (scorecard.innings2?.sixes ?? 0);
+    facts = { fours, sixes, totalBoundaries: fours + sixes };
+    deterministicAnswer = `There have been ${fours} fours and ${sixes} sixes so far (${fours + sixes} boundaries in total).`;
+  } else if (/target|need|require|chase|equation/.test(q)) {
+    intent = "chase_equation";
+    if (scorecard.target !== undefined) {
+      facts = {
+        battingTeam: scorecard.battingTeam,
+        target: scorecard.target,
+        runsRequired: scorecard.runsRequired ?? 0,
+        ballsRemaining: scorecard.ballsRemaining ?? 0,
+        requiredRunRate: scorecard.requiredRunRate ?? 0,
+        result: scorecard.result ?? null,
+      };
+      deterministicAnswer = scorecard.result
+        ? scorecard.result
+        : `${scorecard.battingTeam} need ${scorecard.runsRequired} runs off ${scorecard.ballsRemaining} balls to chase ${scorecard.target} (RRR ${scorecard.requiredRunRate}).`;
+    } else {
+      facts = { currentInnings: scorecard.currentInnings, runs: scorecard.runs };
+      deterministicAnswer = `This is still the first innings (${scorecard.battingTeam} are on ${scorecard.runs}/${scorecard.wickets}), so no target has been set yet.`;
+    }
+  } else if (/last\s*ball|recent|latest/.test(q)) {
+    intent = "last_ball";
+    const last = gameBalls[gameBalls.length - 1];
+    facts = {
+      over: `${last.over}.${last.ball}`,
+      batter: last.batter,
+      bowler: last.bowler,
+      totalRuns: last.totalRuns,
+      wicket: last.wicket,
+      extraType: last.extraType,
+    };
+    deterministicAnswer = last.wicket
+      ? `Last ball (${last.over}.${last.ball}): WICKET! ${last.dismissedBatter ?? last.batter} dismissed by ${last.bowler}.`
+      : `Last ball (${last.over}.${last.ball}): ${last.batter} scored ${last.totalRuns} off ${last.bowler} (${last.extraType}).`;
+  } else if (/score|run\s*rate|over|wicket|status|who\s*is\s*batting|striker/.test(q)) {
+    intent = "score_summary";
+    facts = {
+      battingTeam: scorecard.battingTeam,
+      runs: scorecard.runs,
+      wickets: scorecard.wickets,
+      overs: scorecard.overs,
+      runRate: scorecard.runRate,
+      striker: scorecard.striker?.name ?? null,
+      strikerRuns: scorecard.striker?.runs ?? 0,
+      strikerBalls: scorecard.striker?.balls ?? 0,
+      bowler: scorecard.currentBowler?.name ?? null,
+      result: scorecard.result ?? null,
+    };
+    deterministicAnswer = scorecard.result
+      ? `${scorecard.result}. Latest score: ${scorecard.battingTeam} ${scorecard.runs}/${scorecard.wickets} in ${scorecard.overs} overs (RR ${scorecard.runRate}).`
+      : `${scorecard.battingTeam} are ${scorecard.runs}/${scorecard.wickets} in ${scorecard.overs} overs (run rate ${scorecard.runRate}).`;
+  } else {
+    // Unknown question — refuse cleanly instead of guessing.
+    return {
+      answer:
+        "I can only answer questions supported by the stored match data — try asking about the current score, run rate, top scorer, best bowler, boundaries, chase target, or last ball.",
+      grounded: true,
+      intent: "unsupported",
+      facts: {},
+    };
+  }
+
+  // Optional LLM phrasing with strict numeric grounding verification
+  if (env.geminiApiKey) {
+    const prompt = [
+      "Answer the cricket fan's question in 1-2 short sentences using ONLY the JSON facts provided.",
+      "CRITICAL: Never invent or introduce any number that is not explicitly in the JSON facts.",
+      `Question: ${question}`,
+      `Facts: ${JSON.stringify(facts)}`,
+    ].join("\n");
+
+    const llmAnswer = await callGemini(prompt, 3500);
+    if (llmAnswer && numbersAreGrounded(llmAnswer, facts)) {
+      return {
+        answer: llmAnswer,
+        grounded: true,
+        intent,
+        facts,
+      };
+    }
+  }
+
+  return {
+    answer: deterministicAnswer,
+    grounded: true,
+    intent,
+    facts,
+  };
+}
+
+// ---- G2: AI Innings Summary (3 highlights when an innings ends) ----
+
+export async function generateInningsSummary(
+  matchId: string,
+  gameNo: number,
+  innings: 1 | 2,
+  summary: InningsSummary
+): Promise<InningsAiSummary> {
+  const topBatter = [...summary.batters].sort((a, b) => b.runs - a.runs)[0];
+  const topBowler = [...summary.bowlers].sort(
+    (a, b) => b.wickets - a.wickets || a.runsConceded - b.runsConceded
+  )[0];
+
+  const defaultHighlights = [
+    `${summary.battingTeam} posted ${summary.runs}/${summary.wickets} in ${summary.overs} overs at a run rate of ${summary.runRate}.`,
+    topBatter
+      ? `Top knock: ${topBatter.name} made ${topBatter.runs} off ${topBatter.balls} balls (${topBatter.fours}x4, ${topBatter.sixes}x6).`
+      : `Boundary count: ${summary.fours} fours and ${summary.sixes} sixes.`,
+    topBowler
+      ? `Pick of the bowlers: ${topBowler.name} returned ${topBowler.wickets}/${topBowler.runsConceded} in ${topBowler.overs} overs.`
+      : `${summary.extras} extras conceded in the innings.`,
+  ];
+
+  let highlights = defaultHighlights;
+  let generatedBy: "llm" | "template" = "template";
+
+  if (env.geminiApiKey) {
+    const facts = {
+      battingTeam: summary.battingTeam,
+      bowlingTeam: summary.bowlingTeam,
+      runs: summary.runs,
+      wickets: summary.wickets,
+      overs: summary.overs,
+      runRate: summary.runRate,
+      fours: summary.fours,
+      sixes: summary.sixes,
+      topBatter,
+      topBowler,
+    };
+    const prompt = [
+      "Return exactly 3 bullet highlights (one per line, no markdown bullets or numbering) summarizing this cricket innings.",
+      "Use ONLY the numbers from the JSON facts.",
+      JSON.stringify(facts),
+    ].join("\n");
+
+    const text = await callGemini(prompt, 4000);
+    if (text) {
+      const lines = text
+        .split("\n")
+        .map((l) => l.replace(/^[-*•\d.)\s]+/, "").trim())
+        .filter(Boolean)
+        .slice(0, 3);
+      if (lines.length === 3 && lines.every((l) => numbersAreGrounded(l, facts))) {
+        highlights = lines;
+        generatedBy = "llm";
+      }
+    }
+  }
+
+  return {
+    matchId,
+    gameNo,
+    innings,
+    title: `${summary.battingTeam} Innings ${innings} Summary`,
+    highlights,
+    generatedBy,
+    createdAt: new Date().toISOString(),
+  };
+}

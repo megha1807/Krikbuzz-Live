@@ -1,0 +1,235 @@
+import { describe, it, before, after } from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import crypto from "node:crypto";
+import { WebSocket } from "ws";
+import { AppDatabase } from "./db.js";
+import { MatchWsHub } from "./wsHub.js";
+import { BallSimulator } from "./simulator.js";
+import { createApp } from "./app.js";
+import type { WsServerMessage } from "@krikbuzz/shared";
+
+import { env } from "./env.js";
+
+const TEST_ADMIN_EMAIL = "test-admin@example.invalid";
+const TEST_ADMIN_PASSWORD = crypto.randomUUID();
+
+let server: http.Server;
+let db: AppDatabase;
+let wsHub: MatchWsHub;
+let simulator: BallSimulator;
+let baseUrl: string;
+let wsUrl: string;
+
+before(async () => {
+  env.jwtSecret = crypto.randomUUID() + crypto.randomUUID();
+  db = new AppDatabase(":memory:");
+  db.seedDefaults(TEST_ADMIN_EMAIL, TEST_ADMIN_PASSWORD);
+  server = http.createServer();
+  wsHub = new MatchWsHub(server, db);
+  simulator = new BallSimulator(db, wsHub);
+  const app = createApp({ db, wsHub, simulator });
+  server.on("request", app);
+
+  await new Promise<void>((resolve) => server.listen(0, resolve));
+  const addr = server.address();
+  assert(addr && typeof addr === "object");
+  baseUrl = `http://127.0.0.1:${addr.port}`;
+  wsUrl = `ws://127.0.0.1:${addr.port}/ws`;
+});
+
+after(async () => {
+  simulator.stopAll();
+  wsHub.close();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  db.close();
+});
+
+async function jsonReq(path: string, init?: RequestInit) {
+  const res = await fetch(`${baseUrl}${path}`, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+  });
+  const body = (await res.json()) as Record<string, any>;
+  return { status: res.status, body };
+}
+
+describe("Krikbuzz Live contract tests", () => {
+  let fanToken = "";
+  let adminToken = "";
+
+  it("GET /api/health returns ok", async () => {
+    const { status, body } = await jsonReq("/api/health");
+    assert.equal(status, 200);
+    assert.equal(body.status, "ok");
+  });
+
+  it("signup and login work and enforce fan/admin roles", async () => {
+    const signup = await jsonReq("/api/auth/signup", {
+      method: "POST",
+      body: JSON.stringify({
+        email: "fan1@example.com",
+        password: "password123",
+        name: "Aarav",
+        role: "admin", // should be ignored by server
+      }),
+    });
+    assert.equal(signup.status, 201);
+    assert.equal(signup.body.user.role, "fan");
+    fanToken = signup.body.token;
+
+    const adminLogin = await jsonReq("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({
+        email: TEST_ADMIN_EMAIL,
+        password: TEST_ADMIN_PASSWORD,
+      }),
+    });
+    assert.equal(adminLogin.status, 200);
+    assert.equal(adminLogin.body.user.role, "admin");
+    adminToken = adminLogin.body.token;
+
+    const unauthSim = await jsonReq("/api/matches/demo/simulate", { method: "POST" });
+    assert.equal(unauthSim.status, 401);
+
+    const fanSim = await jsonReq("/api/matches/demo/simulate", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${fanToken}` },
+    });
+    assert.equal(fanSim.status, 403);
+  });
+
+  it("predictions lock, prevent duplicates, and score on over completion", async () => {
+    // Predict over 0 before any ball is bowled
+    const pred1 = await jsonReq("/api/matches/demo/predictions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${fanToken}` },
+      body: JSON.stringify({ innings: 1, over: 0, bucket: "6-10" }),
+    });
+    assert.equal(pred1.status, 201);
+
+    // Duplicate prediction rejected
+    const dup = await jsonReq("/api/matches/demo/predictions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${fanToken}` },
+      body: JSON.stringify({ innings: 1, over: 0, bucket: "0-5" }),
+    });
+    assert.equal(dup.status, 409);
+
+    // Admin simulates 1st ball → over 0 is now locked
+    const sim1 = await jsonReq("/api/matches/demo/simulate", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(sim1.status, 201);
+    assert.equal(sim1.body.ball.seq, 1);
+
+    // Another user cannot predict over 0 after it started
+    const fan2 = await jsonReq("/api/auth/signup", {
+      method: "POST",
+      body: JSON.stringify({
+        email: "fan2@example.com",
+        password: "password123",
+        name: "Diya",
+      }),
+    });
+    const locked = await jsonReq("/api/matches/demo/predictions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${fan2.body.token}` },
+      body: JSON.stringify({ innings: 1, over: 0, bucket: "0-5" }),
+    });
+    assert.equal(locked.status, 409);
+
+    // Simulate until at least over 0 completes
+    for (let i = 0; i < 12; i++) {
+      const lb = await jsonReq("/api/matches/demo/leaderboard");
+      if (lb.body.leaderboard.length > 0) break;
+      await jsonReq("/api/matches/demo/simulate", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+    }
+    const lb = await jsonReq("/api/matches/demo/leaderboard");
+    assert.equal(lb.status, 200);
+    assert.equal(lb.body.leaderboard[0].userName, "Aarav");
+  });
+
+  it("GET /api/matches/:id/balls?since=<seq> replays missed balls in order", async () => {
+    const res = await jsonReq("/api/matches/demo/balls?since=1");
+    assert.equal(res.status, 200);
+    assert(res.body.balls.length > 0);
+    assert(res.body.balls[0].seq === 2);
+    for (let i = 1; i < res.body.balls.length; i++) {
+      assert(res.body.balls[i].seq > res.body.balls[i - 1].seq);
+    }
+  });
+
+  it("WebSocket /ws replays missed balls in order before live balls", async () => {
+    const receivedSeqs: number[] = [];
+    const replayDone = new Promise<void>((resolve, reject) => {
+      const ws = new WebSocket(`${wsUrl}?matchId=demo&since=1`);
+      ws.on("error", reject);
+      ws.on("message", (raw) => {
+        const msg = JSON.parse(String(raw)) as WsServerMessage;
+        if (msg.type === "ball") {
+          receivedSeqs.push(msg.seq);
+        }
+        if (msg.type === "replay_complete") {
+          ws.close();
+          resolve();
+        }
+      });
+    });
+
+    await replayDone;
+    assert(receivedSeqs.length > 0);
+    assert.equal(receivedSeqs[0], 2);
+    for (let i = 1; i < receivedSeqs.length; i++) {
+      assert.equal(receivedSeqs[i], receivedSeqs[i - 1] + 1);
+    }
+  });
+
+  it("chat moderates abuse (422) and enforces rate limit (429)", async () => {
+    const abuse = await jsonReq("/api/matches/demo/chat", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${fanToken}` },
+      body: JSON.stringify({ text: "you are a total idiot" }),
+    });
+    assert.equal(abuse.status, 422);
+
+    // Rate limit counts all attempts (including blocked ones) to protect moderation API
+    const statuses: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      const r = await jsonReq("/api/matches/demo/chat", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${fanToken}` },
+        body: JSON.stringify({ text: `Go India! #${i}` }),
+      });
+      statuses.push(r.status);
+    }
+    assert.deepEqual(statuses.slice(0, 4), [201, 201, 201, 201]);
+    assert.equal(statuses[4], 429);
+  });
+
+  it("ask the match answers grounded stats and refuses out-of-scope questions", async () => {
+    const scorer = await jsonReq("/api/matches/demo/ask", {
+      method: "POST",
+      body: JSON.stringify({ question: "who is the top scorer?" }),
+    });
+    assert.equal(scorer.status, 200);
+    assert.equal(scorer.body.grounded, true);
+    assert.equal(scorer.body.intent, "top_scorer");
+    assert(scorer.body.answer.length > 5);
+
+    const weather = await jsonReq("/api/matches/demo/ask", {
+      method: "POST",
+      body: JSON.stringify({ question: "what is the weather forecast tomorrow?" }),
+    });
+    assert.equal(weather.status, 200);
+    assert.equal(weather.body.intent, "out_of_scope");
+    assert(weather.body.answer.toLowerCase().includes("can't answer"));
+  });
+});
