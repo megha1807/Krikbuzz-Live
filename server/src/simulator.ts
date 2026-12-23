@@ -336,7 +336,9 @@ export class BallSimulator {
     }
 
     // 4. Generate one-line AI commentary in the background & emit separately
-    void generateBallCommentary(ball, updatedScorecard)
+    // Only invoke Gemini when at least one viewer is connected to conserve free-tier quota
+    const hasViewers = this.wsHub.getClientCount(matchId) > 0;
+    void generateBallCommentary(ball, updatedScorecard, { hasViewers })
       .then(({ commentary, source }) => {
         this.db.updateBallCommentary(matchId, ball.seq, commentary);
         this.wsHub.broadcast(matchId, {

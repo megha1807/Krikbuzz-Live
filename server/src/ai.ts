@@ -8,12 +8,22 @@ import { env } from "./env.js";
 
 // ---- Optional Gemini REST helper (zero extra dependency) ----
 
+let geminiBackoffUntil = 0;
+
+function isInGeminiBackoff(): boolean {
+  return Date.now() < geminiBackoffUntil;
+}
+
 async function callGemini(
   purpose: string,
   prompt: string,
-  timeoutMs = 4000
+  timeoutMs = 6000
 ): Promise<string | null> {
   if (!env.geminiApiKey) return null;
+  if (isInGeminiBackoff()) {
+    console.info(`[ai:${purpose}] skipped (gemini 429 backoff active)`);
+    return null;
+  }
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -37,6 +47,10 @@ async function callGemini(
     });
 
     if (!res.ok) {
+      if (res.status === 429) {
+        geminiBackoffUntil = Date.now() + 60_000;
+        console.warn(`[ai:${purpose}] gemini HTTP 429 — backing off for 60s`);
+      }
       const errText = await res.text().catch(() => "");
       const safeSnippet = errText
         .replace(env.geminiApiKey, "[REDACTED]")
@@ -100,11 +114,16 @@ function templateCommentary(ball: BallEvent): string {
 
 export async function generateBallCommentary(
   ball: BallEvent,
-  scorecard: Scorecard
+  scorecard: Scorecard,
+  options: { hasViewers?: boolean } = {}
 ): Promise<{ commentary: string; source: "llm" | "template" }> {
   const fallback = templateCommentary(ball);
   if (!env.geminiApiKey) {
     console.info(`[ai:commentary] seq=${ball.seq} source=fallback(template:no_key)`);
+    return { commentary: fallback, source: "template" };
+  }
+  if (options.hasViewers === false) {
+    console.info(`[ai:commentary] seq=${ball.seq} source=fallback(template:no_viewers)`);
     return { commentary: fallback, source: "template" };
   }
 
@@ -127,7 +146,7 @@ export async function generateBallCommentary(
     factLine,
   ].join("\n");
 
-  const llmText = await callGemini("commentary", prompt, 3500);
+  const llmText = await callGemini("commentary", prompt, 6000);
   if (!llmText) {
     console.info(`[ai:commentary] seq=${ball.seq} source=fallback(template:gemini_failed)`);
     return { commentary: fallback, source: "template" };
@@ -172,7 +191,7 @@ export async function moderateChatMessage(
       `Message: ${JSON.stringify(trimmed)}`,
     ].join("\n");
 
-    const verdict = await callGemini("moderation", prompt, 2500);
+    const verdict = await callGemini("moderation", prompt, 4000);
     if (!verdict) {
       console.info(`[ai:moderation] source=fallback(gemini_failed) verdict=allow`);
       return { allowed: true };
@@ -389,7 +408,7 @@ export async function askTheMatch(
       `Facts: ${JSON.stringify(facts)}`,
     ].join("\n");
 
-    const llmAnswer = await callGemini("ask", prompt, 3500);
+    const llmAnswer = await callGemini("ask", prompt, 6500);
     if (llmAnswer && numbersAreGrounded(llmAnswer, facts)) {
       console.info(`[ai:ask] intent=${intent} source=gemini`);
       return {
