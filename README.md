@@ -13,10 +13,12 @@ A real-time, mobile-first cricket match centre with AI commentary, grounded Q&A,
 - **M4 · Predictions & Leaderboard**: Fans predict the next over's runs bucket (`0-5`, `6-10`, `11+`). Locked server-side once the over starts, unique per fan per over, scored after the over (**+10 exact**, **+3 adjacent**), and pushed live to the leaderboard.
 - **M5 · Fan Chat**: Realtime chat per match with a sliding-window rate limit (**5 messages / 10 seconds → HTTP 429**) and AI/rule-based abuse moderation (**HTTP 422**).
 - **M6 · Grounded AI**:
-  - **One-line ball commentary** generated asynchronously from ball data only (never blocks the live feed), with optional Gemini LLM + instant template fallback.
+  - **Batched one-line ball commentary** (one Gemini call per 5 new balls when viewers are connected, never blocks the live feed), with separate `commentary` vs `interactive` 429 backoff lanes and instant template fallback.
   - **Ask the match** routes questions to deterministic scorecard queries and verifies every number in any LLM-phrased response against the returned facts — refusing out-of-scope questions (weather, odds, tickets, etc.) instead of inventing stats.
 - **M7 · Product Quality**: Mobile-first responsive UI, loading/empty/error states, live connection indicator, offline scorecard caching in `localStorage`, ARIA labels, and semantic HTML.
 - **G2 · AI Innings Summary**: 3 grounded highlights automatically generated and broadcast when an innings concludes.
+- **Bonus · PWA (Offline Scorecard)**: Web manifest + service worker caching the app shell and latest scorecard reads (`/ws` bypassed).
+- **Bonus · Voice "Ask the match"**: Browser Web Speech API (`en-IN`) mic button with graceful fallback to the text box.
 
 ## Architecture
 
@@ -55,9 +57,23 @@ flowchart LR
 | `POST /api/matches/:id/ask` | `{ question }` → `{ answer, grounded, intent, facts }` |
 | `POST /api/matches/:id/simulate` | Admin-only manual delivery trigger |
 
-## Local Loopback Benchmark (50 Concurrent WebSocket Clients)
+## Benchmarks
 
-Measured locally on `127.0.0.1` via `node server/dist/loadtest.js` triggering `POST /api/matches/demo/simulate` (**not** a production network measurement — re-run against the deployed URL with `API_URL` and `WS_URL` set):
+### Live Production (GitHub Actions → Railway Singapore, 50 Concurrent Clients)
+
+Measured via the manual [`Live 50-Client WS Load Test`](.github/workflows/loadtest.yml) workflow (`READ_ONLY=true`, `FORCE_IPV4=true`, `batchSize=10`) against `wss://krikbuzzserver-production-6b5fc9f7.up.railway.app/ws?matchId=demo`:
+
+| Metric | Live Result | Target |
+| --- | --- | --- |
+| Connected | **50 / 50** in `4808 ms` (min `321 ms`, p50 `794 ms`, max `854 ms`) | 50 / 50 |
+| `ball seq=1453` | **50 / 50** delivered, spread **26.3 ms** | < 1,000 ms |
+| `ball seq=1454` | **50 / 50** delivered, spread **33.2 ms** | < 1,000 ms |
+| `ball seq=1455` | **50 / 50** delivered, spread **33.5 ms** | < 1,000 ms |
+| Overall | **PASS** — all 50 clients got all 3 consecutive live balls (max spread **33.5 ms**) | < 1,000 ms |
+
+### Local Loopback Benchmark (50 Concurrent WebSocket Clients)
+
+Measured locally on `127.0.0.1` via `node server/dist/loadtest.js` triggering `POST /api/matches/demo/simulate`:
 
 | Metric | Local Result | Target |
 | --- | --- | --- |
@@ -102,5 +118,5 @@ npm run dev:web      # http://localhost:5173
 ### What breaks first at 100,000 fans
 1. **Single-process WebSocket fan-out & memory**: 100k concurrent TLS WebSockets exceed a single Node process's CPU/FD budget and event loop serialization time. Fix: run N stateless WS gateway nodes behind a load balancer connected via **Redis pub/sub** (plugs into `PubSubAdapter` in `server/src/wsHub.ts`) and pre-serialize each broadcast once per node.
 2. **SQLite write lock & replay reads**: A thundering herd of reconnects after a mobile tower blip hits the DB with `balls?since=` queries. Fix: move to **Postgres** with a read replica plus an in-memory/Redis ring buffer holding the last ~200 balls per match.
-3. **LLM rate limits**: At 1 ball/3s (28,800/day), calling an LLM unconditionally hits free-tier quotas. Fix: gate LLM commentary to active viewer counts and keep instant template fallback.
+3. **LLM rate limits**: Unconditional per-ball calls would hit 28,800/day on a 3s simulator. We already batch commentary (1 Gemini call per 5 balls), gate on active viewers, and isolate `commentary` vs `interactive` 429 backoff lanes; at 100k fans, a single shared commentary call per batch serves all 100k fans rather than scaling with viewer count.
 4. **In-memory rate limiter**: `SlidingWindowRateLimiter` is per-process. Fix: move chat rate limiting to Redis (`INCR` + `EXPIRE` or Lua sliding window).
