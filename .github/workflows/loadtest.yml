@@ -1,0 +1,43 @@
+name: Live 50-Client WS Load Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      ws_url:
+        description: "WebSocket URL to test"
+        required: true
+        default: "wss://krikbuzzserver-production-6b5fc9f7.up.railway.app/ws?matchId=demo"
+      clients:
+        description: "Number of concurrent WebSocket clients"
+        required: true
+        default: "50"
+      balls:
+        description: "Number of consecutive live balls to verify"
+        required: true
+        default: "3"
+
+jobs:
+  loadtest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build shared and server
+        run: npm run build:shared && npm run build:server
+
+      - name: Run read-only 50-client WebSocket fan-out test
+        env:
+          READ_ONLY: "true"
+          FORCE_IPV4: "true"
+          WS_URL: ${{ inputs.ws_url }}
+          CLIENTS: ${{ inputs.clients }}
+          BALLS: ${{ inputs.balls }}
+        run: node server/dist/loadtest.js
