@@ -263,4 +263,99 @@ describe("Krikbuzz Live contract tests", () => {
     assert.equal(weather.body.intent, "out_of_scope");
     assert(weather.body.answer.toLowerCase().includes("can't answer"));
   });
+
+  it("prediction scoring awards 10 (exact), 3 (adjacent), and 0 (miss) and ranks leaderboard", async () => {
+    const testDb = new AppDatabase(":memory:");
+    testDb.seedDefaults(TEST_ADMIN_EMAIL, TEST_ADMIN_PASSWORD);
+
+    const exactUser = testDb.createUser({
+      email: "exact@example.com",
+      name: "ExactPick",
+      passwordHash: "hash",
+      role: "fan",
+    });
+    const adjUser = testDb.createUser({
+      email: "adj@example.com",
+      name: "AdjPick",
+      passwordHash: "hash",
+      role: "fan",
+    });
+    const missUser = testDb.createUser({
+      email: "miss@example.com",
+      name: "MissPick",
+      passwordHash: "hash",
+      role: "fan",
+    });
+
+    // All three predict for game 1, innings 1, over 0
+    testDb.createPrediction({
+      matchId: "demo",
+      gameNo: 1,
+      innings: 1,
+      over: 0,
+      userId: exactUser.id,
+      userName: exactUser.name,
+      bucket: "0-5",
+    });
+    testDb.createPrediction({
+      matchId: "demo",
+      gameNo: 1,
+      innings: 1,
+      over: 0,
+      userId: adjUser.id,
+      userName: adjUser.name,
+      bucket: "6-10",
+    });
+    testDb.createPrediction({
+      matchId: "demo",
+      gameNo: 1,
+      innings: 1,
+      over: 0,
+      userId: missUser.id,
+      userName: missUser.name,
+      bucket: "11+",
+    });
+
+    // Settle over with 4 actual runs -> bucket '0-5'
+    const settled = testDb.settlePredictionsForOver("demo", 1, 1, 0, 4);
+    assert.equal(settled, 3);
+
+    const exactPred = testDb.getUserPredictions("demo", exactUser.id)[0];
+    const adjPred = testDb.getUserPredictions("demo", adjUser.id)[0];
+    const missPred = testDb.getUserPredictions("demo", missUser.id)[0];
+
+    assert.equal(exactPred.settled, true);
+    assert.equal(exactPred.actualBucket, "0-5");
+    assert.equal(exactPred.points, 10);
+
+    assert.equal(adjPred.settled, true);
+    assert.equal(adjPred.actualBucket, "0-5");
+    assert.equal(adjPred.points, 3);
+
+    assert.equal(missPred.settled, true);
+    assert.equal(missPred.actualBucket, "0-5");
+    assert.equal(missPred.points, 0);
+
+    const lb = testDb.getLeaderboard("demo");
+    assert.equal(lb.length, 3);
+    assert.equal(lb[0].userName, "ExactPick");
+    assert.equal(lb[0].points, 10);
+    assert.equal(lb[0].exactHits, 1);
+    assert.equal(lb[0].rank, 1);
+
+    assert.equal(lb[1].userName, "AdjPick");
+    assert.equal(lb[1].points, 3);
+    assert.equal(lb[1].adjacentHits, 1);
+    assert.equal(lb[1].rank, 2);
+
+    assert.equal(lb[2].userName, "MissPick");
+    assert.equal(lb[2].points, 0);
+    assert.equal(lb[2].exactHits, 0);
+    assert.equal(lb[2].adjacentHits, 0);
+    assert.equal(lb[2].rank, 3);
+
+    // Settling again is idempotent (already settled rows skipped)
+    assert.equal(testDb.settlePredictionsForOver("demo", 1, 1, 0, 12), 0);
+    testDb.close();
+  });
 });
