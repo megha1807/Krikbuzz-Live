@@ -26,16 +26,18 @@ export function BallBadge({
   if (ball.wicket) {
     style = "bg-red-600 text-white border-red-700 font-bold shadow-sm";
   } else if (ball.runsBat === 6) {
-    style = "bg-emerald-600 text-white border-emerald-700 font-bold shadow-sm";
+    // Broadcast purple for sixes
+    style = "bg-purple-600 text-white border-purple-700 font-bold shadow-sm";
   } else if (ball.runsBat === 4) {
-    style = "bg-sky-600 text-white border-sky-700 font-bold shadow-sm";
+    // Broadcast blue for fours
+    style = "bg-blue-600 text-white border-blue-700 font-bold shadow-sm";
   } else if (ball.extraType === "wide" || ball.extraType === "noball") {
     style = onDark
       ? "bg-amber-400 text-slate-950 border-amber-300 font-bold"
       : "bg-amber-100 text-amber-900 border-amber-400 font-semibold";
   } else if (ball.runsBat === 0) {
     style = onDark
-      ? "bg-cricket-950/60 text-emerald-100/80 border-white/15"
+      ? "bg-cricket-950/70 text-emerald-100/90 border-white/20"
       : "bg-slate-200/80 text-slate-600 border-slate-300";
   } else {
     style = onDark
