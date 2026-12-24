@@ -420,4 +420,78 @@ describe("Krikbuzz Live contract tests", () => {
       env.geminiApiKey = prevKey;
     }
   });
+
+  it("ask the match says no wickets have fallen to a bowler yet when all bowlers have 0 wickets", async () => {
+    const prevKey = env.geminiApiKey;
+    env.geminiApiKey = "";
+    try {
+      const { askTheMatch } = await import("./ai.js");
+      const sc = {
+        matchId: "demo",
+        gameNo: 1,
+        currentInnings: 1 as const,
+        battingTeam: "India",
+        bowlingTeam: "Australia",
+        runs: 12,
+        wickets: 0,
+        legalBalls: 6,
+        overs: "1.0",
+        runRate: 12,
+        currentOver: 1,
+        currentOverBalls: [],
+        recentBalls: [],
+        innings1: {
+          innings: 1 as const,
+          battingTeam: "India",
+          bowlingTeam: "Australia",
+          runs: 12,
+          wickets: 0,
+          legalBalls: 6,
+          overs: "1.0",
+          runRate: 12,
+          batters: [],
+          bowlers: [
+            {
+              name: "M. Starc",
+              legalBalls: 6,
+              overs: "1.0",
+              runsConceded: 12,
+              wickets: 0,
+              economy: 12,
+            },
+          ],
+          extras: 0,
+          fours: 1,
+          sixes: 1,
+          completed: false,
+        },
+      };
+      const fakeBall = {
+        matchId: "demo",
+        seq: 1,
+        gameNo: 1,
+        innings: 1 as const,
+        over: 0,
+        ball: 1,
+        batter: "V. Kohli",
+        nonStriker: "R. Sharma",
+        bowler: "M. Starc",
+        battingTeam: "India",
+        bowlingTeam: "Australia",
+        runsBat: 4,
+        extras: 0,
+        extraType: "none" as const,
+        wicket: false,
+        totalRuns: 4,
+        isLegal: true,
+        timestamp: new Date().toISOString(),
+      };
+      const res = await askTheMatch("which bowler has the most wickets?", sc, [fakeBall]);
+      assert.equal(res.intent, "top_bowler");
+      assert.equal(res.grounded, true);
+      assert.equal(res.answer, "No wickets have fallen to a bowler yet.");
+    } finally {
+      env.geminiApiKey = prevKey;
+    }
+  });
 });

@@ -13,11 +13,11 @@ A real-time, mobile-first cricket match centre with AI commentary, grounded Q&A,
 - **M4 · Predictions & Leaderboard**: Fans predict the next over's runs bucket (`0-5`, `6-10`, `11+`). Locked server-side once the over starts, unique per fan per over, scored after the over (**+10 exact**, **+3 adjacent**), and pushed live to the leaderboard.
 - **M5 · Fan Chat**: Realtime chat per match with a sliding-window rate limit (**5 messages / 10 seconds → HTTP 429**) and AI/rule-based abuse moderation (**HTTP 422**).
 - **M6 · Grounded AI**:
-  - **Batched one-line ball commentary** (one Gemini call per 5 new balls when viewers are connected, never blocks the live feed), with separate `commentary` vs `interactive` 429 backoff lanes and instant template fallback.
-  - **Ask the match** routes questions to deterministic scorecard queries and verifies every number in any LLM-phrased response against the returned facts — refusing out-of-scope questions (weather, odds, tickets, etc.) instead of inventing stats.
-- **M7 · Product Quality**: Mobile-first responsive UI, loading/empty/error states, live connection indicator, offline scorecard caching in `localStorage`, ARIA labels, and semantic HTML.
+  - **Instant + batched one-line ball commentary**: emits grounded template commentary immediately on every delivery (zero `"Generating…"` placeholders), then replaces it with Gemini output in batches of 5 balls when viewers are connected, with separate `commentary` vs `interactive` 429 backoff lanes.
+  - **Ask the match** uses the flow **`question → safety guard → intent (Gemini classifier + regex fallback) → deterministic query → numeric check → answer`**. Supports English and Hinglish phrasing, per-player stats (`player_stats`, honest `"hasn't batted or bowled yet"`), `"No wickets have fallen to a bowler yet"` when all bowlers have 0 wickets, ambiguous surname prompts, and hard refusal for predictions/opinions/out-of-scope questions.
+- **M7 · Product Quality**: Broadcast-style mobile-first UI with zero-dependency routing (`/` home, `/match/:id` live match centre, `/leaderboard/:id` leaderboard), deep green stadium header with both scores + gold chase progress bar, two-column desktop layout, mobile bottom tab bar + compact scroll header, `FOUR`/`SIX`/`WICKET` banner (`prefers-reduced-motion` respected), loading/empty/error states, live connection indicator, offline scorecard caching in `localStorage`, and keyboard/ARIA accessibility.
 - **G2 · AI Innings Summary**: 3 grounded highlights automatically generated and broadcast when an innings concludes.
-- **Bonus · PWA (Offline Scorecard)**: Web manifest + service worker caching the app shell and latest scorecard reads (`/ws` bypassed).
+- **Bonus · PWA (Offline Scorecard)**: Web manifest, WebP assets (`header.webp`, `empty.webp`, `pattern.webp`), and service worker (`krikbuzz-live-v4`) caching the app shell and latest scorecard reads (`/ws` bypassed).
 - **Bonus · Voice "Ask the match"**: Browser Web Speech API (`en-IN`) mic button with graceful fallback to the text box.
 
 ## Architecture
@@ -71,6 +71,17 @@ Measured via the manual [`Live 50-Client WS Load Test`](.github/workflows/loadte
 | `ball seq=1455` | **50 / 50** delivered, spread **33.5 ms** | < 1,000 ms |
 | Overall | **PASS** — all 50 clients got all 3 consecutive live balls (max spread **33.5 ms**) | < 1,000 ms |
 
+### Live Chat, Moderation & Ask Verification (GitHub Actions → Railway)
+
+Measured via the manual [`Live Chat & Ask Check`](.github/workflows/live-checks.yml) workflow and direct production checks:
+
+- `POST /api/auth/signup` → `201` (`role=fan`)
+- `POST /api/matches/demo/chat` (6 simultaneous harmless messages) → **`[201, 201, 201, 201, 201, 429]`**
+- `POST /api/matches/demo/chat` (Hinglish abuse) → **`422`**
+- Live predictions (`0-5`, `6-10`, `11+`) settled after OV 2 (`actualRuns=5`, `actualBucket=0-5`) → **`10 pts` / `3 pts` / `0 pts`** on live leaderboard
+- Live Ask checks (9 English + Hinglish questions) → **9/9 grounded answers or clean refusals** (including `who's scoring the most?`, `sabse zyada run kisne banaye?`, `Kohli ka strike rate kya hai?`, `Bumrah ne kitne wicket liye?`, `what will Kohli score?` refused, `who will win?` refused)
+- Automated test suite: **`19/19` passed** (`shared`: 8/8, `server`: 11/11)
+
 ### Local Loopback Benchmark (50 Concurrent WebSocket Clients)
 
 Measured locally on `127.0.0.1` via `node server/dist/loadtest.js` triggering `POST /api/matches/demo/simulate`:
@@ -113,7 +124,12 @@ npm run dev:web      # http://localhost:5173
 3. It flushes the buffered live frames, skipping any `seq <= lastSentSeq`, and sends `replay_complete`.
 
 ### How we stop the AI from inventing stats
-`POST /api/matches/:id/ask` never sends raw conversation history to an LLM and asks it to guess. It maps the question to a fixed set of deterministic queries over the scorecard and persisted balls, refuses out-of-scope topics, and checks that **every numeric token** in any optional Gemini response appears in the query's `facts` object — falling back to the exact deterministic sentence otherwise.
+`POST /api/matches/:id/ask` follows a strict pipeline:
+**`question → safety guard → intent → deterministic query → numeric check → answer`**.
+1. Hard `out_of_scope` regex refuses predictions (`who will win?`, `what will Kohli score?`), opinions, weather, odds, and tickets before any LLM call.
+2. Gemini classifies English or Hinglish questions into a fixed JSON intent allow-list plus optional `player` name (with an extended regex fallback when Gemini is unavailable). **The LLM never calculates numbers.**
+3. Deterministic code queries the scorecard and stored balls (`top_scorer`, `top_bowler`, `player_stats`, `boundaries`, `chase_equation`, `last_ball`, `score_summary`), handling players who haven't batted/bowled yet, 0-wicket bowling attacks, and ambiguous surnames honestly.
+4. Every numeric token in any optional Gemini-phrased answer is checked against the query's `facts` JSON — falling back to the exact deterministic sentence if any number doesn't match.
 
 ### What breaks first at 100,000 fans
 1. **Single-process WebSocket fan-out & memory**: 100k concurrent TLS WebSockets exceed a single Node process's CPU/FD budget and event loop serialization time. Fix: run N stateless WS gateway nodes behind a load balancer connected via **Redis pub/sub** (plugs into `PubSubAdapter` in `server/src/wsHub.ts`) and pre-serialize each broadcast once per node.

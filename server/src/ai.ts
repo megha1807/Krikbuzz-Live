@@ -576,6 +576,11 @@ export async function askTheMatch(
       (a, b) => b.wickets - a.wickets || a.runsConceded - b.runsConceded
     );
     const top = sorted[0];
+    if (!top || top.wickets === 0) {
+      facts = { wickets: 0 };
+      deterministicAnswer = "No wickets have fallen to a bowler yet.";
+      return { answer: deterministicAnswer, grounded: true, intent, facts };
+    }
     facts = {
       bowler: top.name,
       wickets: top.wickets,
