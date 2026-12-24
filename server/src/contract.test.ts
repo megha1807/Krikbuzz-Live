@@ -358,4 +358,66 @@ describe("Krikbuzz Live contract tests", () => {
     assert.equal(testDb.settlePredictionsForOver("demo", 1, 1, 0, 12), 0);
     testDb.close();
   });
+
+  it("ask the match handles reworded English, Hinglish, player_stats, ambiguity, unknown player, and predictions with Gemini off", async () => {
+    const prevKey = env.geminiApiKey;
+    env.geminiApiKey = "";
+    try {
+      const reworded = await jsonReq("/api/matches/demo/ask", {
+        method: "POST",
+        body: JSON.stringify({ question: "who's scoring the most?" }),
+      });
+      assert.equal(reworded.status, 200);
+      assert.equal(reworded.body.intent, "top_scorer");
+      assert.equal(reworded.body.grounded, true);
+
+      const hinglishTop = await jsonReq("/api/matches/demo/ask", {
+        method: "POST",
+        body: JSON.stringify({ question: "sabse zyada run kisne banaye?" }),
+      });
+      assert.equal(hinglishTop.status, 200);
+      assert.equal(hinglishTop.body.intent, "top_scorer");
+      assert.equal(hinglishTop.body.grounded, true);
+
+      const kohli = await jsonReq("/api/matches/demo/ask", {
+        method: "POST",
+        body: JSON.stringify({ question: "how many runs has Kohli made?" }),
+      });
+      assert.equal(kohli.status, 200);
+      assert.equal(kohli.body.intent, "player_stats");
+      assert.equal(kohli.body.grounded, true);
+
+      const bumrah = await jsonReq("/api/matches/demo/ask", {
+        method: "POST",
+        body: JSON.stringify({ question: "Bumrah ne kitne wicket liye?" }),
+      });
+      assert.equal(bumrah.status, 200);
+      assert.equal(bumrah.body.intent, "player_stats");
+      assert.equal(bumrah.body.grounded, true);
+
+      const unknown = await jsonReq("/api/matches/demo/ask", {
+        method: "POST",
+        body: JSON.stringify({ question: "how many runs has Tendulkar made?" }),
+      });
+      assert.equal(unknown.status, 200);
+      assert.equal(unknown.body.intent, "player_stats");
+      assert(unknown.body.answer.toLowerCase().includes("haven't batted"));
+
+      const predPlayer = await jsonReq("/api/matches/demo/ask", {
+        method: "POST",
+        body: JSON.stringify({ question: "what will Kohli score?" }),
+      });
+      assert.equal(predPlayer.status, 200);
+      assert.equal(predPlayer.body.intent, "out_of_scope");
+
+      const predWin = await jsonReq("/api/matches/demo/ask", {
+        method: "POST",
+        body: JSON.stringify({ question: "who will win?" }),
+      });
+      assert.equal(predWin.status, 200);
+      assert.equal(predWin.body.intent, "out_of_scope");
+    } finally {
+      env.geminiApiKey = prevKey;
+    }
+  });
 });
