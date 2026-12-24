@@ -52,27 +52,27 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
     >
-      <div className="w-full max-w-sm rounded-2xl border border-emerald-800/60 bg-pitch-900 p-5 shadow-2xl">
+      <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl">
         <div className="flex items-center justify-between">
-          <h2 id="auth-modal-title" className="text-lg font-bold text-white">
+          <h2 id="auth-modal-title" className="text-lg font-extrabold text-cricket-900">
             {mode === "signup" ? "Join Krikbuzz Live" : "Welcome back"}
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close sign in dialog"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-pitch-800 hover:text-white"
+            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cricket-700"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="mt-4 grid grid-cols-2 rounded-xl bg-pitch-950 p-1 text-sm">
+        <div className="mt-4 grid grid-cols-2 rounded-xl bg-slate-100 p-1 text-sm">
           <button
             type="button"
             aria-pressed={mode === "signup"}
@@ -80,10 +80,10 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
               setMode("signup");
               setError(null);
             }}
-            className={`rounded-lg py-1.5 font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+            className={`rounded-lg py-1.5 font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cricket-700 ${
               mode === "signup"
-                ? "bg-emerald-500 text-pitch-950"
-                : "text-slate-400 hover:text-white"
+                ? "bg-cricket-900 text-white shadow-sm"
+                : "text-slate-600 hover:text-slate-900"
             }`}
           >
             Sign up
@@ -95,10 +95,10 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
               setMode("login");
               setError(null);
             }}
-            className={`rounded-lg py-1.5 font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+            className={`rounded-lg py-1.5 font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cricket-700 ${
               mode === "login"
-                ? "bg-emerald-500 text-pitch-950"
-                : "text-slate-400 hover:text-white"
+                ? "bg-cricket-900 text-white shadow-sm"
+                : "text-slate-600 hover:text-slate-900"
             }`}
           >
             Log in
@@ -108,7 +108,7 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
         <form onSubmit={handleSubmit} className="mt-4 space-y-3">
           {mode === "signup" && (
             <label className="block text-sm">
-              <span className="text-slate-300">Name</span>
+              <span className="font-medium text-slate-700">Name</span>
               <input
                 ref={firstInputRef}
                 type="text"
@@ -116,12 +116,12 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. Rohan"
-                className="mt-1 w-full rounded-xl border border-emerald-900 bg-pitch-950 px-3 py-2 text-white placeholder-slate-500 focus:border-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-slate-900 placeholder-slate-400 focus:border-cricket-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cricket-700/30"
               />
             </label>
           )}
           <label className="block text-sm">
-            <span className="text-slate-300">Email</span>
+            <span className="font-medium text-slate-700">Email</span>
             <input
               ref={mode === "login" ? firstInputRef : undefined}
               type="email"
@@ -129,11 +129,11 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="fan@example.com"
-              className="mt-1 w-full rounded-xl border border-emerald-900 bg-pitch-950 px-3 py-2 text-white placeholder-slate-500 focus:border-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-slate-900 placeholder-slate-400 focus:border-cricket-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cricket-700/30"
             />
           </label>
           <label className="block text-sm">
-            <span className="text-slate-300">Password</span>
+            <span className="font-medium text-slate-700">Password</span>
             <input
               type="password"
               required
@@ -141,14 +141,14 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Min 6 characters"
-              className="mt-1 w-full rounded-xl border border-emerald-900 bg-pitch-950 px-3 py-2 text-white placeholder-slate-500 focus:border-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-slate-900 placeholder-slate-400 focus:border-cricket-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cricket-700/30"
             />
           </label>
 
           {error && (
             <p
               role="alert"
-              className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300"
+              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700"
             >
               {error}
             </p>
@@ -157,7 +157,7 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
           <button
             type="submit"
             disabled={loading}
-            className="w-full rounded-xl bg-emerald-500 py-2.5 text-sm font-bold text-pitch-950 transition hover:bg-emerald-400 disabled:opacity-60"
+            className="w-full rounded-xl bg-cricket-900 py-2.5 text-sm font-bold text-white transition hover:bg-cricket-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cricket-700 disabled:opacity-60"
           >
             {loading
               ? "Please wait..."

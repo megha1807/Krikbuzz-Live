@@ -4,8 +4,8 @@
   "description": "Real-time cricket match centre with AI commentary, predictions, fan chat and offline scorecard.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#071310",
-  "theme_color": "#071310",
+  "background_color": "#f3f6f4",
+  "theme_color": "#0b3d2e",
   "orientation": "portrait-primary",
   "icons": [
     {
