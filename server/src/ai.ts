@@ -284,13 +284,29 @@ export interface AskResult {
   facts: Record<string, unknown>;
 }
 
+const ASK_INTENTS = [
+  "top_scorer",
+  "top_bowler",
+  "player_stats",
+  "boundaries",
+  "chase_equation",
+  "last_ball",
+  "score_summary",
+  "out_of_scope",
+  "unsupported",
+] as const;
+
+type AskIntent = (typeof ASK_INTENTS)[number];
+
 const OUT_OF_SCOPE_PATTERNS: RegExp[] = [
-  /weather|rain|temperature|forecast|humidity|wind/i,
+  /weather|rain|temperature|forecast|humidity|wind|mausam|barish/i,
   /ticket|price|seat|broadcast|channel|tv|stream/i,
   /injury|injured|fitness|medical|squad\s+news/i,
   /pitch\s+report|toss|umpire|referee/i,
-  /who\s+will\s+win|predict\s+the\s+winner|bet|odds/i,
+  /who\s+will\s+win|predict|prediction|bet|odds|kaun\s+jeetega|jeet\s+sakta/i,
+  /what\s+will\s+.+\s+(score|make|hit|take|get)|how\s+many\s+(runs|wickets)\s+will|will\s+.+\s+(score|hit|take|win|reach|make)/i,
   /stock|crypto|election|president|prime\s+minister|movie|recipe/i,
+  /\b(better|greatest|goat|worst|overrated|underrated|favorite|favourite)\b/i,
 ];
 
 function extractNumbers(text: string): string[] {
@@ -319,12 +335,172 @@ function numbersAreGrounded(answer: string, facts: Record<string, unknown>): boo
   return found.every((n) => allowed.has(n));
 }
 
+function isValidAskIntent(value: unknown): value is AskIntent {
+  return typeof value === "string" && (ASK_INTENTS as readonly string[]).includes(value);
+}
+
+function normalizeToken(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function playerMatchesQuery(fullName: string, query: string): boolean {
+  const qNorm = normalizeToken(query);
+  if (qNorm.length < 2) return false;
+  const fullNorm = normalizeToken(fullName);
+  if (fullNorm.includes(qNorm)) return true;
+  const parts = fullName
+    .split(/[\s.]+/)
+    .map(normalizeToken)
+    .filter((p) => p.length >= 2);
+  return parts.some((p) => p === qNorm || p.startsWith(qNorm));
+}
+
+function detectPlayerInQuestion(q: string, knownPlayers: string[]): string | undefined {
+  const tokens = q
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter((t) => t.length >= 3);
+  const stopWords = new Set([
+    "who", "has", "have", "had", "how", "many", "runs", "run", "made", "score",
+    "scored", "scoring", "most", "top", "best", "wicket", "wickets", "bowler",
+    "batter", "batsman", "player", "team", "the", "for", "and", "did", "does",
+    "what", "which", "with", "from", "this", "that", "game", "match", "over",
+    "overs", "last", "ball", "balls", "rate", "need", "target", "chase", "kitne",
+    "kitna", "kisne", "banaye", "liye", "zyada", "sabse", "hai", "hain", "batao",
+    "fours", "sixes", "four", "six", "out", "not", "yet", "batted", "bowled",
+    "will", "win", "stats", "status", "batting", "bowling", "singh", "sharma",
+  ]);
+  for (const player of knownPlayers) {
+    const parts = player
+      .split(/[\s.]+/)
+      .map((p) => p.toLowerCase())
+      .filter((p) => p.length >= 3);
+    for (const part of parts) {
+      if (tokens.includes(part)) return part;
+    }
+  }
+  // Common surname catch even if player hasn't batted/bowled yet
+  const possibleUnknown = tokens.find(
+    (t) =>
+      /^[a-z]{4,}$/.test(t) &&
+      !stopWords.has(t) &&
+      /\b(kohli|rohit|bumrah|pandya|pant|jadeja|surya|yadav|siraj|kuldeep|arshdeep|warner|head|marsh|maxwell|stoinis|david|wade|cummins|starc|zampa|hazlewood|tendulkar|dhoni|raina|gill|rahul|ashwin|shami|chahal)\b/.test(t)
+  );
+  return possibleUnknown;
+}
+
+function classifyWithRegex(
+  question: string,
+  knownPlayers: string[]
+): { intent: AskIntent; player?: string } {
+  const q = question.trim().toLowerCase();
+
+  if (OUT_OF_SCOPE_PATTERNS.some((p) => p.test(q))) {
+    return { intent: "out_of_scope" };
+  }
+
+  // Hinglish + English top scorer
+  if (
+    /top\s*scorer|highest\s*scorer|most\s*runs|best\s*batter|who(?:'s|\s+is)?\s+scor(?:ed|ing)\s+(?:the\s+)?most|leading\s+run|sabse\s+zyada\s+runs?\s+kisne|kisne\s+sabse\s+zyada\s+runs?|highest\s+runs?/.test(q)
+  ) {
+    return { intent: "top_scorer" };
+  }
+
+  // Hinglish + English top bowler / wickets
+  if (
+    /top\s*wicket|most\s*wickets|best\s*bowler|leading\s*wicket|which\s+bowler\s+has\s+(?:the\s+)?most|sabse\s+zyada\s+wickets?\s+kisne|kisne\s+sabse\s+zyada\s+wickets?/.test(q)
+  ) {
+    return { intent: "top_bowler" };
+  }
+
+  // Per-player lookup (English & Hinglish, e.g. "how many runs has Kohli made?", "Bumrah ne kitne wicket liye?")
+  const detectedPlayer = detectPlayerInQuestion(q, knownPlayers);
+  if (
+    detectedPlayer &&
+    /run|runs|score|scored|made|wicket|wickets|ball|balls|six|four|stat|batted|bowled|kitne|kitna|kiye|liye|banaye|khela|out|economy|strike/.test(q)
+  ) {
+    return { intent: "player_stats", player: detectedPlayer };
+  }
+
+  if (/six|four|boundar|chauke|chhakke|chakka|chauka/.test(q)) {
+    return { intent: "boundaries" };
+  }
+  if (/target|need|require|chase|equation|kitne\s+chahiye|kitne\s+baki/.test(q)) {
+    return { intent: "chase_equation" };
+  }
+  if (/last\s*ball|recent|latest|pichli\s+ball|aakhri\s+ball/.test(q)) {
+    return { intent: "last_ball" };
+  }
+  if (/score|run\s*rate|over|wicket|status|who\s*is\s*batting|striker|kitna\s+hua|kya\s+score/.test(q)) {
+    return { intent: "score_summary" };
+  }
+  return { intent: "unsupported" };
+}
+
+async function classifyQuestionIntent(
+  question: string,
+  knownPlayers: string[]
+): Promise<{ intent: AskIntent; player?: string; source: "gemini" | "regex" }> {
+  // Always apply hard out-of-scope guard first (never let LLM override predictions/opinions).
+  if (OUT_OF_SCOPE_PATTERNS.some((p) => p.test(question.trim()))) {
+    return { intent: "out_of_scope", source: "regex" };
+  }
+
+  if (env.geminiApiKey) {
+    const prompt = [
+      "Classify the cricket fan's question (English or Hinglish) into ONLY this JSON format:",
+      '{"intent": "<one allowed intent>", "player": "<optional player name or null>"}',
+      `Allowed intents: ${ASK_INTENTS.join(", ")}.`,
+      "Rules:",
+      "- Use 'player_stats' when asking about a specific player's runs, wickets, overs, or performance (e.g. 'how many runs has Kohli made?', 'Bumrah ne kitne wicket liye?'). Put the player name in 'player'.",
+      "- Use 'top_scorer' for who scored the most runs (e.g. 'who\\'s scoring the most?', 'sabse zyada run kisne banaye?').",
+      "- Use 'top_bowler' for who took the most wickets (e.g. 'which bowler has the most wickets?').",
+      "- Use 'out_of_scope' for predictions ('who will win?', 'what will Kohli score?'), opinions, weather, tickets, injuries, or unrelated topics.",
+      "- Do NOT answer the question or invent any numbers. Return ONLY valid JSON.",
+      `Known active players: ${JSON.stringify(knownPlayers)}`,
+      `Question: ${JSON.stringify(question)}`,
+    ].join("\n");
+
+    const raw = await callGemini("ask_classify", prompt, 4000);
+    if (raw) {
+      try {
+        const cleaned = raw
+          .replace(/^```(?:json)?\s*/i, "")
+          .replace(/\s*```$/i, "")
+          .trim();
+        const parsed = JSON.parse(cleaned) as {
+          intent?: unknown;
+          player?: unknown;
+        };
+        if (isValidAskIntent(parsed.intent)) {
+          const player =
+            typeof parsed.player === "string" && parsed.player.trim().length >= 2
+              ? parsed.player.trim()
+              : undefined;
+          console.info(
+            `[ai:ask_classify] intent=${parsed.intent} player=${player ?? "-"} source=gemini`
+          );
+          return { intent: parsed.intent, player, source: "gemini" };
+        }
+      } catch {
+        console.warn("[ai:ask_classify] invalid JSON from gemini, falling back to regex");
+      }
+    }
+  }
+
+  const fallback = classifyWithRegex(question, knownPlayers);
+  console.info(
+    `[ai:ask_classify] intent=${fallback.intent} player=${fallback.player ?? "-"} source=regex`
+  );
+  return { ...fallback, source: "regex" };
+}
+
 export async function askTheMatch(
   question: string,
   scorecard: Scorecard,
   gameBalls: BallEvent[]
 ): Promise<AskResult> {
-  const q = question.trim().toLowerCase();
+  const q = question.trim();
 
   if (!q) {
     return {
@@ -335,13 +511,37 @@ export async function askTheMatch(
     };
   }
 
-  // Hard refusal for out-of-scope questions
-  if (OUT_OF_SCOPE_PATTERNS.some((p) => p.test(q))) {
+  const allBatters = [
+    ...(scorecard.innings1?.batters ?? []),
+    ...(scorecard.innings2?.batters ?? []),
+  ];
+  const allBowlers = [
+    ...(scorecard.innings1?.bowlers ?? []),
+    ...(scorecard.innings2?.bowlers ?? []),
+  ];
+  const knownPlayers = Array.from(
+    new Set([...allBatters.map((b) => b.name), ...allBowlers.map((bw) => bw.name)])
+  );
+
+  // Classify intent via Gemini (or regex fallback when Gemini is off/fails)
+  const classification = await classifyQuestionIntent(q, knownPlayers);
+
+  if (classification.intent === "out_of_scope") {
     return {
       answer:
         "I can't answer that from the stored match data. I only have live ball-by-ball stats like score, overs, run rate, batters, bowlers, wickets, boundaries, and recent balls.",
       grounded: true,
       intent: "out_of_scope",
+      facts: {},
+    };
+  }
+
+  if (classification.intent === "unsupported") {
+    return {
+      answer:
+        "I can only answer questions supported by the stored match data — try asking about the current score, run rate, top scorer, best bowler, a specific player's stats, boundaries, chase target, or last ball.",
+      grounded: true,
+      intent: "unsupported",
       facts: {},
     };
   }
@@ -355,21 +555,11 @@ export async function askTheMatch(
     };
   }
 
-  const allBatters = [
-    ...(scorecard.innings1?.batters ?? []),
-    ...(scorecard.innings2?.batters ?? []),
-  ];
-  const allBowlers = [
-    ...(scorecard.innings1?.bowlers ?? []),
-    ...(scorecard.innings2?.bowlers ?? []),
-  ];
-
-  let intent = "summary";
+  let intent: string = classification.intent;
   let facts: Record<string, unknown> = {};
   let deterministicAnswer = "";
 
-  if (/top\s*scorer|highest\s*scorer|most\s*runs|best\s*batter|who\s*scored\s*most/.test(q)) {
-    intent = "top_scorer";
+  if (classification.intent === "top_scorer") {
     const sorted = [...allBatters].sort((a, b) => b.runs - a.runs || a.balls - b.balls);
     const top = sorted[0];
     facts = {
@@ -381,8 +571,7 @@ export async function askTheMatch(
       strikeRate: top.strikeRate,
     };
     deterministicAnswer = `${top.name} is the top scorer with ${top.runs} runs off ${top.balls} balls (SR ${top.strikeRate}, ${top.fours} fours, ${top.sixes} sixes).`;
-  } else if (/top\s*wicket|most\s*wickets|best\s*bowler|leading\s*wicket/.test(q)) {
-    intent = "top_bowler";
+  } else if (classification.intent === "top_bowler") {
     const sorted = [...allBowlers].sort(
       (a, b) => b.wickets - a.wickets || a.runsConceded - b.runsConceded
     );
@@ -395,16 +584,65 @@ export async function askTheMatch(
       economy: top.economy,
     };
     deterministicAnswer = `${top.name} leads the bowling with ${top.wickets} wicket${top.wickets === 1 ? "" : "s"} for ${top.runsConceded} runs in ${top.overs} overs (economy ${top.economy}).`;
-  } else if (/six|four|boundar/.test(q)) {
-    intent = "boundaries";
+  } else if (classification.intent === "player_stats") {
+    const queryName = classification.player ?? "";
+    const matchingNames = knownPlayers.filter((n) => playerMatchesQuery(n, queryName));
+
+    if (matchingNames.length > 1) {
+      facts = { matchingPlayers: matchingNames };
+      deterministicAnswer = `More than one player matches "${queryName}" in this game: ${matchingNames.join(", ")}. Please specify the full name.`;
+      return { answer: deterministicAnswer, grounded: true, intent, facts };
+    }
+
+    if (matchingNames.length === 0) {
+      facts = { playerQuery: queryName, played: false };
+      deterministicAnswer = queryName
+        ? `I couldn't find stats for "${queryName}" — they haven't batted or bowled yet in this game (or aren't in the stored match data).`
+        : "Please mention a player name to look up their match stats.";
+      return { answer: deterministicAnswer, grounded: true, intent, facts };
+    }
+
+    const fullName = matchingNames[0];
+    const bat = allBatters.find((b) => b.name === fullName);
+    const bowl = allBowlers.find((bw) => bw.name === fullName);
+    const parts: string[] = [];
+
+    if (bat) {
+      parts.push(
+        `${fullName} has scored ${bat.runs} run${bat.runs === 1 ? "" : "s"} off ${bat.balls} ball${bat.balls === 1 ? "" : "s"} (SR ${bat.strikeRate}, ${bat.fours} fours, ${bat.sixes} sixes)`
+      );
+      facts.batter = fullName;
+      facts.runs = bat.runs;
+      facts.balls = bat.balls;
+      facts.fours = bat.fours;
+      facts.sixes = bat.sixes;
+      facts.strikeRate = bat.strikeRate;
+    }
+    if (bowl) {
+      parts.push(
+        `${bat ? "and bowled" : `${fullName} has bowled`} ${bowl.overs} over${bowl.overs === "1.0" ? "" : "s"}, taking ${bowl.wickets} wicket${bowl.wickets === 1 ? "" : "s"} for ${bowl.runsConceded} runs (economy ${bowl.economy})`
+      );
+      facts.bowler = fullName;
+      facts.wickets = bowl.wickets;
+      facts.runsConceded = bowl.runsConceded;
+      facts.overs = bowl.overs;
+      facts.economy = bowl.economy;
+    }
+
+    if (parts.length === 0) {
+      facts = { player: fullName, played: false };
+      deterministicAnswer = `${fullName} hasn't batted or bowled yet in this game.`;
+      return { answer: deterministicAnswer, grounded: true, intent, facts };
+    }
+    deterministicAnswer = `${parts.join(" ")}.`;
+  } else if (classification.intent === "boundaries") {
     const fours =
       (scorecard.innings1?.fours ?? 0) + (scorecard.innings2?.fours ?? 0);
     const sixes =
       (scorecard.innings1?.sixes ?? 0) + (scorecard.innings2?.sixes ?? 0);
     facts = { fours, sixes, totalBoundaries: fours + sixes };
     deterministicAnswer = `There have been ${fours} fours and ${sixes} sixes so far (${fours + sixes} boundaries in total).`;
-  } else if (/target|need|require|chase|equation/.test(q)) {
-    intent = "chase_equation";
+  } else if (classification.intent === "chase_equation") {
     if (scorecard.target !== undefined) {
       facts = {
         battingTeam: scorecard.battingTeam,
@@ -421,8 +659,7 @@ export async function askTheMatch(
       facts = { currentInnings: scorecard.currentInnings, runs: scorecard.runs };
       deterministicAnswer = `This is still the first innings (${scorecard.battingTeam} are on ${scorecard.runs}/${scorecard.wickets}), so no target has been set yet.`;
     }
-  } else if (/last\s*ball|recent|latest/.test(q)) {
-    intent = "last_ball";
+  } else if (classification.intent === "last_ball") {
     const last = gameBalls[gameBalls.length - 1];
     facts = {
       over: `${last.over}.${last.ball}`,
@@ -435,8 +672,7 @@ export async function askTheMatch(
     deterministicAnswer = last.wicket
       ? `Last ball (${last.over}.${last.ball}): WICKET! ${last.dismissedBatter ?? last.batter} dismissed by ${last.bowler}.`
       : `Last ball (${last.over}.${last.ball}): ${last.batter} scored ${last.totalRuns} off ${last.bowler} (${last.extraType}).`;
-  } else if (/score|run\s*rate|over|wicket|status|who\s*is\s*batting|striker/.test(q)) {
-    intent = "score_summary";
+  } else if (classification.intent === "score_summary") {
     facts = {
       battingTeam: scorecard.battingTeam,
       runs: scorecard.runs,
@@ -452,15 +688,6 @@ export async function askTheMatch(
     deterministicAnswer = scorecard.result
       ? `${scorecard.result}. Latest score: ${scorecard.battingTeam} ${scorecard.runs}/${scorecard.wickets} in ${scorecard.overs} overs (RR ${scorecard.runRate}).`
       : `${scorecard.battingTeam} are ${scorecard.runs}/${scorecard.wickets} in ${scorecard.overs} overs (run rate ${scorecard.runRate}).`;
-  } else {
-    // Unknown question — refuse cleanly instead of guessing.
-    return {
-      answer:
-        "I can only answer questions supported by the stored match data — try asking about the current score, run rate, top scorer, best bowler, boundaries, chase target, or last ball.",
-      grounded: true,
-      intent: "unsupported",
-      facts: {},
-    };
   }
 
   // Optional LLM phrasing with strict numeric grounding verification
