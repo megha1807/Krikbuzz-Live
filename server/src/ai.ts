@@ -93,7 +93,7 @@ async function callGemini(
 
 // ---- M6(a): One-line ball commentary (never blocks live feed) ----
 
-function templateCommentary(ball: BallEvent): string {
+export function templateCommentary(ball: BallEvent): string {
   const overLabel = `${ball.over}.${ball.ball}`;
 
   if (ball.wicket) {

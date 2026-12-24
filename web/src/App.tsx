@@ -113,6 +113,14 @@ export default function App() {
   >("connecting");
   const [replayNotice, setReplayNotice] = useState<string | null>(null);
   const [eventBanner, setEventBanner] = useState<EventBanner | null>(null);
+  const [isScrolled, setIsScrolled] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => setIsScrolled(window.scrollY > 90);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
 
   const [token, setToken] = useState<string | null>(() =>
     localStorage.getItem(TOKEN_KEY)
@@ -701,14 +709,14 @@ export default function App() {
             navigate({ name: "leaderboard", matchId: activeMatchId })
           }
           aria-label="Open leaderboard page"
-          className={`hidden sm:inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+          className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 sm:px-2.5 ${
             route.name === "leaderboard"
               ? "bg-amber-400 text-cricket-950"
               : "bg-white/15 text-white hover:bg-white/25"
           }`}
         >
           <Trophy className="h-3.5 w-3.5" />
-          Leaderboard
+          <span className="hidden sm:inline">Leaderboard</span>
         </button>
 
         {user?.role === "admin" && route.name === "match" && (
@@ -1063,8 +1071,31 @@ export default function App() {
 
         <section
           aria-label="Live scoreboard"
-          className="mx-auto max-w-6xl px-4 pb-4 pt-3.5 sm:pb-5 sm:pt-4"
+          className="mx-auto max-w-6xl px-4 pb-3 pt-2.5 md:pb-5 md:pt-4"
         >
+          {/* Mobile compact single-line score header when scrolled */}
+          {isScrolled && scorecard && (
+            <div className="flex items-center justify-between gap-2 text-xs tabular-nums md:hidden">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="truncate font-black uppercase text-emerald-100">
+                  {scorecard.battingTeam}
+                </span>
+                <span className="text-base font-black text-white">
+                  {scorecard.runs}/{scorecard.wickets}
+                </span>
+                <span className="font-bold text-emerald-200">
+                  ({scorecard.overs})
+                </span>
+              </div>
+              <span className="shrink-0 font-bold text-amber-300">
+                {scorecard.runsRequired !== undefined && scorecard.runsRequired > 0
+                  ? `Need ${scorecard.runsRequired}`
+                  : `CRR ${scorecard.runRate.toFixed(1)}`}
+              </span>
+            </div>
+          )}
+
+          <div className={isScrolled ? "hidden md:block" : "block"}>
           {matches.length > 1 && (
             <div className="mb-3 flex gap-1.5 overflow-x-auto pb-0.5">
               {matches.map((m) => (
@@ -1238,6 +1269,7 @@ export default function App() {
               No scorecard available yet.
             </p>
           )}
+          </div>
         </section>
       </header>
 
@@ -1246,7 +1278,7 @@ export default function App() {
         <div
           role="status"
           aria-live="assertive"
-          className="pointer-events-none fixed inset-x-0 top-4 z-50 flex justify-center px-4"
+          className="pointer-events-none fixed inset-x-0 bottom-24 z-50 flex justify-center px-4 md:bottom-auto md:top-4"
         >
           <div
             className={`event-banner-anim flex items-center gap-3 rounded-2xl border-2 px-5 py-3 text-white shadow-2xl ${
@@ -1267,7 +1299,7 @@ export default function App() {
         </div>
       )}
 
-      <main className="mx-auto max-w-6xl px-4 pb-24 pt-4 md:pb-10">
+      <main className="mx-auto max-w-6xl px-4 pb-28 pt-4 md:pb-10">
         {replayNotice && (
           <div
             role="status"
@@ -1546,11 +1578,10 @@ export default function App() {
                                 </span>
                               </div>
                               <p className="mt-1 text-sm leading-snug text-slate-700">
-                                {ball.commentary ?? (
-                                  <span className="italic text-slate-400">
-                                    Generating AI commentary…
-                                  </span>
-                                )}
+                                {ball.commentary ??
+                                  (ball.wicket
+                                    ? `${ball.over}.${ball.ball} WICKET! ${ball.dismissedBatter ?? ball.batter} out off ${ball.bowler}.`
+                                    : `${ball.over}.${ball.ball} ${ball.batter} scores ${ball.totalRuns} run${ball.totalRuns === 1 ? "" : "s"} off ${ball.bowler}.`)}
                               </p>
                             </div>
                           </li>
@@ -1738,7 +1769,7 @@ export default function App() {
             {tab === "chat" && (
               <section
                 aria-label="Live fan chat"
-                className="flex h-[27rem] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+                className="flex h-[calc(100svh-18rem)] min-h-[20rem] max-h-[27rem] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
               >
                 <div className="flex items-center justify-between border-b border-blue-100 bg-blue-50 px-4 py-2.5">
                   <h2 className="text-xs font-extrabold uppercase tracking-wider text-blue-950">

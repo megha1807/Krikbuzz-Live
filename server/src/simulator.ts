@@ -9,6 +9,7 @@ import type { MatchWsHub } from "./wsHub.js";
 import {
   generateBatchedCommentary,
   generateInningsSummary,
+  templateCommentary,
 } from "./ai.js";
 
 const ROSTERS: Record<string, { batters: string[]; bowlers: string[] }> = {
@@ -291,8 +292,9 @@ export class BallSimulator {
       isLegal,
       timestamp: new Date().toISOString(),
     };
+    ball.commentary = templateCommentary(ball);
 
-    // 1. Persist ball atomically
+    // 1. Persist ball atomically (with instant template commentary)
     this.db.insertBall(ball);
 
     const updatedGameBalls = [...gameBalls, ball];
