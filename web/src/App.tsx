@@ -518,9 +518,9 @@ export default function App() {
   ] as const;
 
   return (
-    <div className="min-h-screen bg-canvas text-slate-900">
+    <div className="min-h-screen page-pattern-bg text-slate-900">
       {/* Deep green sticky header + score strip */}
-      <header className="sticky top-0 z-30 bg-cricket-900 text-white shadow-lg">
+      <header className="sticky top-0 z-30 header-stadium-bg text-white shadow-lg">
         {/* Top brand bar */}
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 py-2.5 border-b border-white/10">
           <div className="flex items-center gap-2 min-w-0">
@@ -1081,10 +1081,17 @@ export default function App() {
                   </h2>
                 </div>
                 {leaderboard.length === 0 ? (
-                  <p className="mt-4 text-xs text-slate-500">
-                    No settled predictions yet. Make a pick before the next over
-                    starts!
-                  </p>
+                  <div className="mt-4 flex flex-col items-center gap-2 py-4 text-center">
+                    <img
+                      src="/empty.webp"
+                      alt=""
+                      className="h-28 w-28 rounded-2xl object-cover shadow-sm"
+                    />
+                    <p className="text-xs text-slate-500">
+                      No settled predictions yet. Make a pick before the next
+                      over starts!
+                    </p>
+                  </div>
                 ) : (
                   <ul className="mt-3 divide-y divide-slate-100 text-sm">
                     {leaderboard.map((entry) => (
@@ -1133,9 +1140,16 @@ export default function App() {
 
               <div className="flex-1 space-y-2 overflow-y-auto px-4 py-3">
                 {chatMessages.length === 0 ? (
-                  <p className="py-10 text-center text-xs text-slate-500">
-                    No messages yet. Cheer your team!
-                  </p>
+                  <div className="flex flex-col items-center gap-2 py-8 text-center">
+                    <img
+                      src="/empty.webp"
+                      alt=""
+                      className="h-28 w-28 rounded-2xl object-cover shadow-sm"
+                    />
+                    <p className="text-xs text-slate-500">
+                      No messages yet. Cheer your team!
+                    </p>
+                  </div>
                 ) : (
                   chatMessages.map((msg) => (
                     <div

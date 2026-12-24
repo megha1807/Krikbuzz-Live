@@ -1,5 +1,13 @@
-const CACHE_NAME = "krikbuzz-live-v2";
-const APP_SHELL = ["/", "/index.html", "/manifest.webmanifest", "/icon.svg"];
+const CACHE_NAME = "krikbuzz-live-v3";
+const APP_SHELL = [
+  "/",
+  "/index.html",
+  "/manifest.webmanifest",
+  "/icon.svg",
+  "/header.webp",
+  "/empty.webp",
+  "/pattern.webp",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
