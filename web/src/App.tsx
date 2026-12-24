@@ -666,7 +666,7 @@ export default function App() {
             <Zap className="h-5 w-5 fill-current" />
           </span>
           <span className="min-w-0">
-            <span className="block truncate text-sm font-black tracking-tight text-white leading-tight sm:text-base">
+            <span className="block whitespace-nowrap text-sm font-black tracking-tight text-white leading-tight sm:text-base">
               Krikbuzz Live
             </span>
             <span className="hidden text-[11px] font-medium text-emerald-100/90 sm:block">
@@ -676,15 +676,16 @@ export default function App() {
         </button>
       </div>
 
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center gap-1.5 shrink-0 sm:gap-2">
         {route.name === "match" && (
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold tracking-wide ${
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-bold tracking-wide sm:px-2.5 ${
               wsStatus === "live"
                 ? "border-emerald-300/60 bg-emerald-500/25 text-white"
                 : "border-amber-300/70 bg-amber-400/25 text-amber-100"
             }`}
             aria-live="polite"
+            aria-label={wsStatus === "live" ? "Live connection active" : "Reconnecting"}
           >
             {wsStatus === "live" ? (
               <>
@@ -692,12 +693,12 @@ export default function App() {
                   <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-300" />
                 </span>
                 <Wifi className="h-3 w-3 hidden sm:inline" />
-                LIVE
+                <span className="hidden sm:inline">LIVE</span>
               </>
             ) : (
               <>
                 <WifiOff className="h-3 w-3" />
-                Syncing
+                <span className="hidden sm:inline">Syncing</span>
               </>
             )}
           </span>
@@ -1328,8 +1329,12 @@ export default function App() {
 
         {/* Two-column desktop layout (Left: tabs + content, Right: batters/bowler/chart/summary) */}
         <div className="grid gap-4 lg:grid-cols-[1fr_360px]">
-          {/* RIGHT COLUMN on desktop (shown first on mobile for quick glance) */}
-          <aside className="order-1 space-y-4 lg:order-2">
+          {/* RIGHT COLUMN on desktop; on mobile only shown inside the Balls tab so other tabs open instantly at the top */}
+          <aside
+            className={`space-y-4 lg:order-2 ${
+              tab === "feed" ? "order-2 lg:block" : "hidden lg:block"
+            }`}
+          >
             {/* Batters & Bowler card with tinted title strip & initial avatars */}
             {scorecard && (
               <section
@@ -1484,7 +1489,7 @@ export default function App() {
           </aside>
 
           {/* LEFT COLUMN: Tabs + Content */}
-          <div className="order-2 min-w-0 lg:order-1">
+          <div className="order-1 min-w-0 lg:order-1">
             {/* Desktop inline tabs (phones use bottom tab bar) */}
             <nav
               aria-label="Match centre sections"

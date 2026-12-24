@@ -364,6 +364,9 @@ export class BallSimulator {
               commentary: item.commentary,
               source: item.source,
             });
+            if (item.source === "llm") {
+              console.info(`[ai:commentary] replaced seq=${item.seq} with Gemini line`);
+            }
           }
         })
         .catch((err) => {
