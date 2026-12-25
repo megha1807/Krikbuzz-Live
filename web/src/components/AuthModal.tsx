@@ -18,9 +18,15 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
   const [error, setError] = useState<string | null>(null);
   const firstInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Focus the first input ONLY when the modal opens (not on parent re-renders from live balls)
+  useEffect(() => {
+    if (open) {
+      firstInputRef.current?.focus();
+    }
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
-    firstInputRef.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };

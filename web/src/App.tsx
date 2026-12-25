@@ -431,6 +431,8 @@ export default function App() {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [chatMessages, tab]);
 
+  const handleCloseAuth = useCallback(() => setAuthOpen(false), []);
+
   function handleAuthSuccess(newToken: string, newUser: PublicUser) {
     localStorage.setItem(TOKEN_KEY, newToken);
     setToken(newToken);
@@ -2002,7 +2004,7 @@ export default function App() {
 
       <AuthModal
         open={authOpen}
-        onClose={() => setAuthOpen(false)}
+        onClose={handleCloseAuth}
         onSuccess={handleAuthSuccess}
       />
     </div>
