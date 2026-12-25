@@ -1,4 +1,4 @@
-const CACHE_NAME = "krikbuzz-live-v4";
+const CACHE_NAME = "krikbuzz-live-v5";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -62,6 +62,23 @@ self.addEventListener("fetch", (event) => {
 
   // Skip other API requests
   if (url.pathname.startsWith("/api/")) return;
+
+  // Navigation requests (SPA HTML): network-first so new deploys load immediately,
+  // falling back to cached index.html when offline.
+  if (request.mode === "navigate") {
+    event.respondWith(
+      fetch(request)
+        .then((res) => {
+          if (res.ok) {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put("/index.html", clone));
+          }
+          return res;
+        })
+        .catch(() => caches.match("/index.html"))
+    );
+    return;
+  }
 
   // App shell & static assets: cache-first with background refresh
   event.respondWith(
