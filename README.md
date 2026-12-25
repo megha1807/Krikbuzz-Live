@@ -5,6 +5,12 @@
 
 A real-time, mobile-first cricket match centre with AI commentary, grounded Q&A, over-by-over predictions, live leaderboard, moderated fan chat, and race-free WebSocket replay.
 
+## Screenshots
+
+| Desktop (`1280×800`) | Mobile (`360×780`) |
+| --- | --- |
+| ![Krikbuzz Live desktop scoreboard and two-column match centre](docs/screenshots/desktop.png) | ![Krikbuzz Live mobile view with full header and chat tab](docs/screenshots/mobile.png) |
+
 ## Features Implemented
 
 - **M1 · Auth & Roles**: Signup / login with bcrypt password hashing, JWT Bearer tokens, and server-enforced `fan` / `admin` roles (`POST /api/matches/:id/simulate` is admin-only; public signup always assigns `fan`).
@@ -17,8 +23,12 @@ A real-time, mobile-first cricket match centre with AI commentary, grounded Q&A,
   - **Ask the match** uses the flow **`question → safety guard → intent (Gemini classifier + regex fallback) → deterministic query → numeric check → answer`**. Supports English and Hinglish phrasing, per-player stats (`player_stats`, honest `"hasn't batted or bowled yet"`), `"No wickets have fallen to a bowler yet"` when all bowlers have 0 wickets, ambiguous surname prompts, and hard refusal for predictions/opinions/out-of-scope questions.
 - **M7 · Product Quality**: Broadcast-style mobile-first UI with zero-dependency routing (`/` home, `/match/:id` live match centre, `/leaderboard/:id` leaderboard), deep green stadium header with both scores + gold chase progress bar, two-column desktop layout, mobile bottom tab bar + compact scroll header, `FOUR`/`SIX`/`WICKET` banner (`prefers-reduced-motion` respected), loading/empty/error states, live connection indicator, offline scorecard caching in `localStorage`, and keyboard/ARIA accessibility.
 - **G2 · AI Innings Summary**: 3 grounded highlights automatically generated and broadcast when an innings concludes.
-- **Bonus · PWA (Offline Scorecard)**: Web manifest, WebP assets (`header.webp`, `empty.webp`, `pattern.webp`), and service worker (`krikbuzz-live-v4`) caching the app shell and latest scorecard reads (`/ws` bypassed).
+- **Bonus · PWA (Offline Scorecard)**: Web manifest, WebP assets (`header.webp`, `empty.webp`, `pattern.webp`), and service worker (`krikbuzz-live-v5`, network-first for HTML navigations so deploys load immediately) caching the app shell and latest scorecard reads (`/ws` bypassed).
 - **Bonus · Voice "Ask the match"**: Browser Web Speech API (`en-IN`) mic button with graceful fallback to the text box.
+
+**Not implemented:** Redis pub/sub scaling across 2 instances (G1) and wicket push notifications. (A pluggable `PubSubAdapter` interface exists in `server/src/wsHub.ts` ready for Redis.)
+
+**Credits:** Built with AI coding tools; the stadium header, background pattern, and empty-state fan illustrations (`web/public/*.webp`) were generated with Gemini.
 
 ## Architecture
 
@@ -71,6 +81,8 @@ Measured via the manual [`Live 50-Client WS Load Test`](.github/workflows/loadte
 | `ball seq=1455` | **50 / 50** delivered, spread **33.5 ms** | < 1,000 ms |
 | Overall | **PASS** — all 50 clients got all 3 consecutive live balls (max spread **33.5 ms**) | < 1,000 ms |
 
+> **Note:** `spread` measures the time gap between the **first** and **last** client receiving the same ball — it is **not** end-to-end delivery latency from server write to client receive.
+
 ### Live Chat, Moderation & Ask Verification (GitHub Actions → Railway)
 
 Measured via the manual [`Live Chat & Ask Check`](.github/workflows/live-checks.yml) workflow and direct production checks:
@@ -113,10 +125,11 @@ npm run dev:web      # http://localhost:5173
 ### Required Environment Variables
 - `JWT_SECRET` (required, minimum 16 chars — server refuses to start without it)
 - `ADMIN_EMAIL` & `ADMIN_PASSWORD` (required to seed the admin account on first start; no defaults)
-- `GEMINI_API_KEY` (required for live LLM commentary, Q&A phrasing, and moderation; template/rule fallbacks exist so the live feed never blocks if a quota limit is hit)
+- `GEMINI_API_KEY` (required for live LLM commentary, Q&A intent classification & phrasing, and moderation; template/rule fallbacks exist so the live feed never blocks if a quota limit is hit)
+- `GEMINI_MODEL` (optional; defaults to `gemini-3.5-flash-lite`)
 - `DATABASE_PATH` (SQLite via built-in `node:sqlite`, **requires Node >= 22.13.0**). On hosts with ephemeral disks, mount a persistent volume for `DATABASE_PATH` or swap `server/src/db.ts` to Postgres.
 
-## Walkthrough Notes
+## Design Notes
 
 ### How reconnecting fans never miss a ball
 1. On `/ws?matchId=demo&since=N`, the server **registers the socket in the match room first** with `replaying = true` so any live ball arriving during replay goes into the client's buffer.
