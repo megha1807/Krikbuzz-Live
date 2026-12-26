@@ -22,11 +22,12 @@ A real-time, mobile-first cricket match centre with AI commentary, grounded Q&A,
   - **Instant + batched one-line ball commentary**: emits grounded template commentary immediately on every delivery (zero `"Generating…"` placeholders), then replaces it with Gemini output in batches of 5 balls when viewers are connected, with separate `commentary` vs `interactive` 429 backoff lanes.
   - **Ask the match** uses the flow **`question → safety guard → intent (Gemini classifier + regex fallback) → deterministic query → numeric check → answer`**. Supports English and Hinglish phrasing, per-player stats (`player_stats`, honest `"hasn't batted or bowled yet"`), `"No wickets have fallen to a bowler yet"` when all bowlers have 0 wickets, ambiguous surname prompts, and hard refusal for predictions/opinions/out-of-scope questions.
 - **M7 · Product Quality**: Broadcast-style mobile-first UI with zero-dependency routing (`/` home, `/match/:id` live match centre, `/leaderboard/:id` leaderboard), deep green stadium header with both scores + gold chase progress bar, two-column desktop layout, mobile bottom tab bar + compact scroll header, `FOUR`/`SIX`/`WICKET` banner (`prefers-reduced-motion` respected), loading/empty/error states, live connection indicator, offline scorecard caching in `localStorage`, and keyboard/ARIA accessibility.
-- **G2 · AI Innings Summary**: 3 grounded highlights automatically generated and broadcast when an innings concludes.
+- **G1 · Redis Pub/Sub (demonstrated locally, not deployed)**: Optional `RedisPubSubAdapter` (`server/src/redisPubSub.ts`, behind `REDIS_URL`) verified across 2 local instances with `redis:7-alpine` (`ball` and `chat` crossing `:4000 → Redis → :4001`; see [`docs/redis-demo.md`](docs/redis-demo.md)). Left `REDIS_URL` unset on Railway (single instance). Known limits: the chat rate limiter is still per-instance, and both local demo instances shared one SQLite file (separate servers would use Postgres).
+- **G2 · AI Innings Summary**: 3 grounded highlights automatically generated and broadcast when an innings concludes (uses grounded template with 0 Gemini calls when no viewers are connected).
 - **Bonus · PWA (Offline Scorecard)**: Web manifest, WebP assets (`header.webp`, `empty.webp`, `pattern.webp`), and service worker (`krikbuzz-live-v5`, network-first for HTML navigations so deploys load immediately) caching the app shell and latest scorecard reads (`/ws` bypassed).
 - **Bonus · Voice "Ask the match"**: Browser Web Speech API (`en-IN`) mic button with graceful fallback to the text box.
 
-**Not implemented:** Redis pub/sub scaling across 2 instances (G1) and wicket push notifications. (A pluggable `PubSubAdapter` interface exists in `server/src/wsHub.ts` ready for Redis.)
+**Not implemented / not merged:** Wicket push notifications. (`feat/idle-ai-commentary` is also kept unmerged to protect free-tier Gemini quota for moderation and Ask.)
 
 **Credits:** Built with AI coding tools; the stadium header, background pattern, and empty-state fan illustrations (`web/public/*.webp`) were generated with Gemini.
 
@@ -92,7 +93,7 @@ Measured via the manual [`Live Chat & Ask Check`](.github/workflows/live-checks.
 - `POST /api/matches/demo/chat` (Hinglish abuse) → **`422`**
 - Live predictions (`0-5`, `6-10`, `11+`) settled after OV 2 (`actualRuns=5`, `actualBucket=0-5`) → **`10 pts` / `3 pts` / `0 pts`** on live leaderboard
 - Live Ask checks (9 English + Hinglish questions) → **9/9 grounded answers or clean refusals** (including `who's scoring the most?`, `sabse zyada run kisne banaye?`, `Kohli ka strike rate kya hai?`, `Bumrah ne kitne wicket liye?`, `what will Kohli score?` refused, `who will win?` refused)
-- Automated test suite: **`19/19` passed** (`shared`: 8/8, `server`: 11/11)
+- Automated test suite: **`21/21` passed** (`shared`: 8/8, `server`: 13/13, including multi-instance `PubSubAdapter` fan-out and idle template summary tests)
 
 ### Local Loopback Benchmark (50 Concurrent WebSocket Clients)
 
