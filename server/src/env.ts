@@ -15,6 +15,8 @@ export const env = {
   simulatorEnabled: (process.env.SIMULATOR_ENABLED ?? "true") !== "false",
   geminiApiKey: process.env.GEMINI_API_KEY ?? "",
   geminiModel: process.env.GEMINI_MODEL ?? "gemini-3.5-flash-lite",
+  redisUrl: process.env.REDIS_URL ?? "",
+  redisChannel: process.env.REDIS_CHANNEL ?? "krikbuzz:events",
 };
 
 export function assertRequiredEnv(): void {
