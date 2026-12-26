@@ -346,13 +346,13 @@ export class BallSimulator {
     }
 
     // 4. Queue one-line commentary in batches of 5 balls (never blocks live feed!)
+    const hasViewers = this.wsHub.getClientCount(matchId) > 0;
     const queue = this.commentaryQueues.get(matchId) ?? [];
     queue.push({ ball, scorecard: updatedScorecard });
     this.commentaryQueues.set(matchId, queue);
 
     if (queue.length >= this.commentaryBatchSize || inningsJustEnded) {
       const batch = queue.splice(0, queue.length);
-      const hasViewers = this.wsHub.getClientCount(matchId) > 0;
       void generateBatchedCommentary(batch, { hasViewers })
         .then((lines) => {
           for (const item of lines) {
@@ -375,11 +375,14 @@ export class BallSimulator {
     }
 
     // 5. G2: Generate AI innings summary with 3 highlights when innings ends
+    //    Skip Gemini when nobody is watching to save daily quota (~900 calls/day).
     if (inningsJustEnded) {
       const innSummary =
         innings === 1 ? updatedScorecard.innings1 : updatedScorecard.innings2;
       if (innSummary) {
-        void generateInningsSummary(matchId, gameNo, innings, innSummary)
+        void generateInningsSummary(matchId, gameNo, innings, innSummary, {
+          hasViewers,
+        })
           .then((summary) => {
             this.db.saveInningsSummary(summary);
             this.wsHub.broadcast(matchId, {

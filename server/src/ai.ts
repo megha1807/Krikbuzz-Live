@@ -734,7 +734,8 @@ export async function generateInningsSummary(
   matchId: string,
   gameNo: number,
   innings: 1 | 2,
-  summary: InningsSummary
+  summary: InningsSummary,
+  options: { hasViewers?: boolean } = {}
 ): Promise<InningsAiSummary> {
   const topBatter = [...summary.batters].sort((a, b) => b.runs - a.runs)[0];
   const topBowler = [...summary.bowlers].sort(
@@ -754,7 +755,9 @@ export async function generateInningsSummary(
   let highlights = defaultHighlights;
   let generatedBy: "llm" | "template" = "template";
 
-  if (env.geminiApiKey) {
+  if (options.hasViewers === false) {
+    console.info(`[ai:summary] game=${gameNo} inn=${innings} source=fallback(template:no_viewers)`);
+  } else if (env.geminiApiKey) {
     const facts = {
       battingTeam: summary.battingTeam,
       bowlingTeam: summary.bowlingTeam,
