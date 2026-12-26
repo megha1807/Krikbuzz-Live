@@ -494,4 +494,67 @@ describe("Krikbuzz Live contract tests", () => {
       env.geminiApiKey = prevKey;
     }
   });
+
+  it("innings summary uses grounded template with zero Gemini calls when idle", async () => {
+    const prevKey = env.geminiApiKey;
+    const prevFetch = globalThis.fetch;
+    let fetchCalls = 0;
+    env.geminiApiKey = "fake-key-for-idle-test";
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      throw new Error("Should not call fetch when hasViewers is false");
+    }) as typeof fetch;
+
+    try {
+      const { generateInningsSummary } = await import("./ai.js");
+      const summary = await generateInningsSummary(
+        "demo",
+        1,
+        1,
+        {
+          innings: 1,
+          battingTeam: "India",
+          bowlingTeam: "Australia",
+          runs: 48,
+          wickets: 2,
+          legalBalls: 30,
+          overs: "5.0",
+          runRate: 9.6,
+          batters: [
+            {
+              name: "V. Kohli",
+              runs: 28,
+              balls: 14,
+              fours: 3,
+              sixes: 1,
+              strikeRate: 200,
+              out: false,
+            },
+          ],
+          bowlers: [
+            {
+              name: "M. Starc",
+              legalBalls: 12,
+              overs: "2.0",
+              runsConceded: 16,
+              wickets: 1,
+              economy: 8,
+            },
+          ],
+          extras: 2,
+          fours: 4,
+          sixes: 2,
+          completed: true,
+        },
+        { hasViewers: false }
+      );
+      assert.equal(fetchCalls, 0);
+      assert.equal(summary.generatedBy, "template");
+      assert.equal(summary.highlights.length, 3);
+      assert(summary.highlights[0].includes("48/2"));
+    } finally {
+      globalThis.fetch = prevFetch;
+      env.geminiApiKey = prevKey;
+    }
+  });
 });
